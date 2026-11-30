@@ -287,6 +287,17 @@ def _down(*a, **k): raise OSError("offline")
 assert m.usd_rate(_down) == m.rules.USD_TO_ILS
 assert m.usd_rate(lambda *a, **k: _R({"currentExchangeRate": 0.0})) == m.rules.USD_TO_ILS
 assert m.usd_rate(lambda *a, **k: _R({})) == m.rules.USD_TO_ILS
+CSV = ("CY,UNIT_MEASURE,DATA_TYPE,TIME_PERIOD,OBS_VALUE,RELEASE_STATUS\n"
+       "RER_USD_ILS,D,USD,2026-11-27,3.293,YP\n")
+class _T:
+    text = CSV
+    def raise_for_status(self): pass
+def _main_down(url, **k):  # 30.11: boi.org.il timed out from GitHub → the statistics CSV
+    if "boi.org.il/PublicApi" in url:
+        raise OSError("connect timeout")
+    return _T()
+assert m.usd_rate(_main_down) == 3.293
+assert m._csv_rate(CSV) == 3.293
 print("✅ USD rate")
 
 # ── 27.11: a long run of digits is an invoice number, not a sum (Delta: "7921317335 ₪") ──

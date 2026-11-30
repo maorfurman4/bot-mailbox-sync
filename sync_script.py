@@ -949,18 +949,31 @@ def apply_aura_settings():
     important.DAILY_LIMIT = cfg_get(BOT, "DAILY_LIMIT", important.DAILY_LIMIT)
     WAITING_AFTER_DAYS = cfg_get(BOT, "WAITING_AFTER_DAYS", WAITING_AFTER_DAYS)
 
+BOI_JSON = "https://boi.org.il/PublicApi/GetExchangeRate?key=USD"
+# 30.11: boi.org.il timed out once from GitHub; Bank of Israel's statistics server publishes the same rate as CSV
+BOI_CSV = ("https://edge.boi.gov.il/FusionEdgeServer/sdmx/v2/data/dataflow/BOI.STATISTICS/EXR/1.0/RER_USD_ILS"
+           "?format=csv&lastNObservations=1")
+
+def _csv_rate(text: str) -> float:
+    lines = text.strip().splitlines()
+    head, last = lines[0].split(","), lines[-1].split(",")
+    return float(last[head.index("OBS_VALUE")])
+
 def usd_rate(get=requests.get) -> float:
     """Today's Bank of Israel representative rate. The fixed 3.7 turned a $100 Claude bill into 370 ₪ (paid: 335 ₪,
-    25.11). No answer or an odd value -> the fallback in rules.py, so a run never stops over it."""
-    try:
-        r = get("https://boi.org.il/PublicApi/GetExchangeRate?key=USD", timeout=10)
-        r.raise_for_status()
-        rate = float(r.json()["currentExchangeRate"])
-        if 2.5 <= rate <= 5.5:
-            return rate
-        print(f"⚠️ USD rate {rate} out of range, using {rules.USD_TO_ILS}")
-    except Exception as e:  # noqa: BLE001
-        print(f"⚠️ USD rate unavailable ({e}), using {rules.USD_TO_ILS}")
+    25.11). The main API, then the statistics CSV; no answer or an odd value -> the fallback in rules.py."""
+    for url, wait, read in ((BOI_JSON, 10, lambda r: float(r.json()["currentExchangeRate"])),
+                            (BOI_CSV, 20, lambda r: _csv_rate(r.text))):  # the CSV server sometimes takes ~7 s
+        try:
+            r = get(url, timeout=wait)
+            r.raise_for_status()
+            rate = read(r)
+            if 2.5 <= rate <= 5.5:
+                return rate
+            print(f"⚠️ USD rate {rate} out of range ({url.split('/')[2]})")
+        except Exception as e:  # noqa: BLE001
+            print(f"⚠️ USD rate unavailable from {url.split('/')[2]} ({e})")
+    print(f"⚠️ USD rate: using {rules.USD_TO_ILS}")
     return rules.USD_TO_ILS
 
 def cron_superseded():
