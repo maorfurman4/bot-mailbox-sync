@@ -13,10 +13,21 @@ BLOCK = [
     "info.trenitalia.it",
 ]
 
+# 🗑️ לפח בלי ביטול הרשמה (6.12, מאור: התראות monday כבר ביהלי וב-monday — המייל רק כפילות). גם הישנות שבתיבה
+TRASH = ["notifications@monday.com"]
+
 # 🔐 התראות אבטחה עוברות גם שולח חסום (למשל security@mail.instagram.com)
 SECURITY_SUBJECT = r"security|sign.?in|password|verif|login|new device|אבטח|סיסמ|אימות|התחברות|מכשיר חדש"
 # 🎓 דיוור מערכת של אפקה — לארכיון מיד, לפח אחרי 48 שעות. אנשים (מרצים, סטודנטים ב-s.afeka.ac.il) — לא
 AFEKA_SYSTEM = ["sms", "afekais.do.not.reply", "targilim", "helpdesk", "teachingbox", "learning"]
+
+# 🎓 מייל כספי מאפקה (קבלה, שכר לימוד) → רואה החשבון, לא "לימודים"
+AFEKA_MONEY = r"קבלה|חשבונית|שכר לימוד|תשלום|receipt|invoice"
+# 🎓 דיוור מערכת אישי (מסמך שהופק לך) — לארכיון, אבל לא לפח אחרי 48 שעות
+AFEKA_KEEP_SUBJECT = r"הופק עבורך|מסמך"
+
+# 📰 ניוזלטר של שולח מוכר (news.planetcinema, newsletter@bookaflight) — לא מקבל את קטגוריית השולח; Gmail/AI מחליטים
+NEWSLETTER_SENDER = r"^(news|newsletter|marketing|promo)"
 
 # 🧾 שולח קבלות מוכר נחשב "חשבון" רק אם הנושא באמת נראה כמו קבלה; אחרת ה-AI מחליט (Wolt שולחים גם פרסומות)
 # "הזמנה/order" בכוונה לא כאן — אישור הזמנה שייך ל"הזמנות", לא ל"חשבונות"
@@ -43,6 +54,9 @@ PROTECT_SUBJECT = (
 
 # 🏷️ שולחים מוכרים — הקטגוריה נקבעת בלי AI (חוסך טוקנים). כתובת מדויקת גוברת על דומיין.
 KNOWN = {
+    "docs": ["harel-group.co.il", "clal-ins.co.il", "meitav.co.il", "migdal.co.il", "fnx.co.il", "menoramivt.co.il",
+             "altshul.co.il"],  # 📄 דוחות פנסיה, גמל וביטוח — לארכיון, לא "חשוב"
+    "notice": ["notice@info.aliexpress.com"],  # "יש לך הודעות ממוכרים"
     "important": ["gov.il", "maccabi4u.org.il", "che.org.il", "gmail.com"],  # gmail.com = אנשים פרטיים
     "studies": ["afeka.ac.il"],
     "bill": ["meiavivim.co.il", "milgam.co.il", "amisragas.co.il", "max-finance.co.il", "10bis.co.il",
@@ -52,6 +66,11 @@ KNOWN = {
     "orders": ["bookaflight.co.il", "israir.co.il", "elal-airlines.com", "elal.co.il", "gett.com",
                "autotel.co.il", "planetcinema.co.il"],
 }
+
+# 🏛️ שולח "חשוב" שה-AI מחליט עליו: חשוב או 📄 מסמכים (רק עדכון). "כללי" עדיין עולה ל"חשוב"
+ASK_AI = ["gov.il"]
+# 🔔 התראת שירות לפח אחרי יומיים גם כשהשולח מוגן — רק שירותים, לא בנק / ממשלה / אנשים
+SERVICES = ["github.com", "vercel.com", "openai.com", "anthropic.com", "google.com", "10bis.co.il", "wolt.com"]
 
 # 💳 קישור תשלום מוצג רק אם הוא באתר של השולח עצמו או של סולק מוכר
 PAYMENT_PROCESSORS = ["tranzila.com", "cardcom.solutions", "meshulam.co.il", "payplus.co.il",
