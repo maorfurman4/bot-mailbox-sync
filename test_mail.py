@@ -334,6 +334,23 @@ m.FINANCE_BOT_TOKEN = ""  # no finance bot → an open bill still reaches the re
 m.ask_ai = lambda prompt: {"merchant": "מקסים", "amount": "450", "is_paid": False}
 m.handle_bill(_G(), _G(), _mail)
 assert len(_receipts) == 2
+# 6.12: iCount PDF מפורק לשורות — הכלל לא מוצא סה"כ, סכום ה-AI שכתוב בטקסט עובר לבוט הכספים
+m.FINANCE_BOT_TOKEN = "x"
+m.extract_body = lambda *a: 'חשבונית מס קבלה\nכ\n"\nהס\n₪\n74\n.00\nתועצמאב\nםלוש'
+assert m.total_amount(m.extract_body()) is None
+m.ask_ai = lambda prompt: {"merchant": "MyNames", "amount": "74.00", "currency": "₪", "is_paid": True}
+_n = len(_posts)
+assert m.handle_bill(_G(), _G(), {**_mail, "sender": "outgoing@icount.co.il"}) is True
+assert len(_posts) == _n + 1 and _posts[-1]["amount"] == 74.0 and "kind" not in _posts[-1]
+m.ask_ai = lambda prompt: {"merchant": "MyNames", "amount": "99", "currency": "₪", "is_paid": True}  # לא בטקסט → לא נשלח
+_n = len(_posts)
+m.handle_bill(_G(), _G(), {**_mail, "sender": "outgoing@icount.co.il"})
+assert len(_posts) == _n
+# דומינו'ס: ה-AI אמר "לא שולם" — הכלל קובע ששולם, ולא נשלח "חשבון לתשלום"
+m.extract_body = lambda *a: "מצ\"ב חשבונית בעבור הזמנתך"
+m.ask_ai = lambda prompt: {"merchant": "דומינו'ס", "amount": "לא צוין", "currency": "₪", "is_paid": False}
+_n = len(_posts)
+assert m.handle_bill(_G(), _G(), {**_mail, "sender": "noreply@dominos.co.il"}) is True and len(_posts) == _n
 for k, v in _saved.items():
     setattr(m, k, v)
 print("bills ok")

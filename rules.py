@@ -72,6 +72,9 @@ ASK_AI = ["gov.il"]
 # 🔔 התראת שירות לפח אחרי יומיים גם כשהשולח מוגן — רק שירותים, לא בנק / ממשלה / אנשים
 SERVICES = ["github.com", "vercel.com", "openai.com", "anthropic.com", "google.com", "10bis.co.il", "wolt.com"]
 
+# 🧾 משלמים מראש / בחיוב אוטומטי: "חשבונית" מהם היא קבלה, לא חשבון לתשלום (6.12: דומינו'ס ופנגו נשארו "פתוחים")
+AUTO_PAID = ["dominos.co.il", "pango.co.il", "wolt.com", "10bis.co.il", "gett.com", "autotel.co.il"]  # לא iCount: גם "חשבונית עסקה" לתשלום יוצאת משם
+
 # 💳 קישור תשלום מוצג רק אם הוא באתר של השולח עצמו או של סולק מוכר
 PAYMENT_PROCESSORS = ["tranzila.com", "cardcom.solutions", "meshulam.co.il", "payplus.co.il",
                       "icredit.co.il", "pelecard.biz", "gov.il"]

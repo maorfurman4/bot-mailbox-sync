@@ -661,13 +661,17 @@ def handle_bill(gmail, calendar, mail: dict) -> bool:
         return handle_splitwise(mail, body, mail_date(full))
     source = bill_text(body)
     bill = ask_ai(BILL_PROMPT.format(body=source))
-    is_paid = bool(bill.get("is_paid"))
+    is_paid = bool(bill.get("is_paid")) or _matches(mail["sender"], rules.AUTO_PAID)
     merchant, amount, currency = bill.get("merchant", "לא צוין"), bill.get("amount", "?"), bill.get("currency", "₪")
     found = total_amount(f"{mail['snippet']}\n{source}")
     if found:  # הכלל קודם ל-AI
         amount, currency = (f"{found[0]:.2f}" if found[0] != int(found[0]) else str(int(found[0]))), found[1]
     elif not amount_in_text(amount, source):
         amount = "לא צוין"  # סכום שלא כתוב בחשבונית — לא מעבירים הלאה (גם לא ליומן)
+    elif currency in ("₪", "$"):
+        # 6.12 iCount: ה-PDF יוצא מילה-מילה בשורות ("כ / " / הס / 74 / .00") והכלל לא מוצא "סה"כ";
+        # סכום ה-AI שכתוב בחשבונית מספיק להצעה ✅/✖️ בבוט הכספים
+        found = money(amount), currency
     issued = issue_date(source)
     if str(bill.get("billing_period", "לא צוין")).strip() in ("", "לא צוין") and issued:
         bill["billing_period"] = f"{issued:%d/%m/%Y}"
