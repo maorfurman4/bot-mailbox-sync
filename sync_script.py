@@ -61,12 +61,15 @@ PLACES = {
     "dev": ("💻 פיתוח", False, "#666666"),
     "orders": ("✈️ הזמנות ונסיעות", False, "#16a766"),
     "coupon": ("🎟️ קופונים", False, "#f691b3"),
+    "docs": ("📄 מסמכים", False, "#43d692"),
+    "notice": ("🔔 התראות", False, "#b99aff"),
     "other": ("📁 כללי", False, "#cccccc"),
     "waiting": ("⏳ ממתין לתשובה", True, "#fad165"),  # לא קטגוריה של מיון — נוסף למייל חשוב שלא ענית לו
 }
 CATEGORIES = set(PLACES) - {"waiting"} | {"junk"}
-EXPIRY_DAYS = {"security": 1, "dev": 1, "studies": 2}  # אחרי כמה ימים לפח (בלימודים — רק דיוור מערכת)
+EXPIRY_DAYS = {"security": 1, "dev": 1, "studies": 2, "notice": 2}  # אחרי כמה ימים לפח (בלימודים — רק דיוור מערכת)
 WAITING_AFTER_DAYS = 3
+STALE_DAYS = 14  # 6.12, מאור: מייל שטופל ונשאר בתיבה יותר מזה → ארכיון (התווית נשארת)
 
 # בוט הלימודים — רק דוח תקלות; בוט הקבלות — חשבונות וקבלות
 TELEGRAM_TOKEN = os.environ.get("TELEGRAM_TOKEN", "").strip()
@@ -131,14 +134,14 @@ def _matches(address: str, entries: list) -> bool:
     return any(address == e or domain == e or domain.endswith("." + e) for e in entries)
 
 def is_blocked(address: str, from_header: str = "") -> bool:
-    return _matches(address, rules.BLOCK) or important.pref_of(PREFS, address, from_header) == "block"
+    return _matches(address, rules.BLOCK + rules.TRASH) or important.pref_of(PREFS, address, from_header) == "block"
 
 def is_protected(address: str, subject: str) -> bool:
     return _matches(address, rules.PROTECT) or bool(re.search(rules.PROTECT_SUBJECT, subject or "", re.I))
 
 def is_ad(subject: str) -> bool:
     # לפי החוק פרסומת מסומנת "פרסומת" בתחילת הנושא או בסופו; באמצע (חשבונית "מכיל דבר פרסומת") — לא
-    s = (subject or "").strip(" .|-–")
+    s = (subject or "").strip(" .|-–()")  # "... (פרסומת)" — Book a flight
     return s.startswith("פרסומת") or s.endswith("פרסומת")
 
 def known_category(address: str, subject: str, gmail_labels: list):
@@ -146,6 +149,14 @@ def known_category(address: str, subject: str, gmail_labels: list):
     exact = [c for c, entries in rules.KNOWN.items() if address in entries]
     known = exact[0] if exact else next(
         (c for c, entries in rules.KNOWN.items() if _matches(address, [e for e in entries if "@" not in e])), None)
+    local, _, domain = address.partition("@")
+    if known and known != "important" and not exact and (
+            re.search(rules.NEWSLETTER_SENDER, local) or re.search(rules.NEWSLETTER_SENDER, domain)):
+        known = None  # ניוזלטר של שולח מוכר — Gmail/AI מחליטים (בד"כ זבל)
+    if known == "important" and _matches(address, rules.ASK_AI):
+        known = None  # ממשלה: AI בוחר בין חשוב ל-📄 מסמכים; "כללי" עולה ל"חשוב" ב-decide
+    if known == "studies" and re.search(rules.AFEKA_MONEY, subject or "", re.I):
+        return "bill"  # קבלה / שכר לימוד מאפקה → רואה החשבון
     if known and not (known == "bill" and not re.search(rules.RECEIPT_SUBJECT, subject or "", re.I)):
         return known
     if {"CATEGORY_PROMOTIONS", "CATEGORY_SOCIAL"} & set(gmail_labels) and not is_protected(address, subject):
@@ -163,6 +174,8 @@ def decide(address: str, subject: str, category: str) -> str:
         category = "junk"
     elif category == "junk" and is_protected(address, subject):
         category = "other"
+    elif category == "notice" and is_protected(address, subject) and not _matches(address, rules.SERVICES):
+        category = "other"  # 🔔 נמחק אחרי יומיים — לא מבנק, ממשלה או אדם
     if category == "other" and _matches(address, rules.KNOWN["important"]):
         category = "important"
     return category
@@ -173,7 +186,8 @@ def is_afeka_system(address: str) -> bool:
 
 def is_expired(category: str, subject: str, address: str) -> bool:
     """אבטחה ופיתוח — כולם; לימודים — רק דיוור מערכת של אפקה (שיחה שענית בה נבדקת בנפרד)."""
-    return category in ("security", "dev") or (category == "studies" and is_afeka_system(address))
+    return category in ("security", "dev", "notice") or (
+        category == "studies" and is_afeka_system(address) and not re.search(rules.AFEKA_KEEP_SUBJECT, subject or ""))
 
 def is_person(address: str, subject: str) -> bool:
     local, _, domain = address.partition("@")
@@ -350,12 +364,14 @@ def ask_ai(prompt: str) -> dict:
 TRIAGE_PROMPT = """אתה ממיין את המייל של מאור — סטודנט להנדסת חשמל, מאבטח במשמרות, מפתח אפליקציות ובוטים.
 לכל מייל ברשימה בחר קטגוריה אחת:
 important = אדם פרטי שכותב לו, ממשלה, בריאות, בנק, משפטי, עבודה, משהו שמחכה לתשובה או לטיפול
+docs = דוח תקופתי או מסמך ממוסד (פנסיה, גמל, ביטוח, ממשלה) שרק מעדכן ולא מבקש ממנו לעשות כלום
 bill = חשבון לתשלום, דרישת תשלום, חשבונית או קבלה
 coupon = שובר, קופון, גיפט קארד, קוד הטבה למימוש
 studies = לימודים ואוניברסיטה
 security = התראת אבטחה, כניסה ממכשיר חדש, שינוי סיסמה, קוד אימות
 dev = GitHub, Vercel, שרתים, פיתוח תוכנה
 orders = אישור הזמנה, טיסה, נסיעה, כרטיס, שירות שהוזמן
+notice = הודעה אוטומטית משירות שלא דורשת כלום: עדכון תנאים/מדיניות, יתרת קרדיט, "סיים להגדיר", הודעות ממוכרים, הודעת משלוח
 other = שימושי אבל לא דחוף
 junk = פרסומת, מבצע, ניוזלטר, רשת חברתית, לא קשור אליו
 
@@ -389,7 +405,7 @@ def replied(gmail, mail: dict) -> bool:
     return i_replied([m.get("labelIds", []) for m in thread.get("messages", [])])
 
 def junk(gmail, mail: dict, unsubscribed: set, stats: dict):
-    url = one_click_url(mail["headers"])
+    url = None if _matches(mail["sender"], rules.TRASH) else one_click_url(mail["headers"])
     if url and mail["sender"] not in unsubscribed:
         unsubscribed.add(mail["sender"])
         try:
@@ -484,13 +500,13 @@ def merge_old_labels(gmail, calendar, stats, unsubscribed):
         userId="me", id=label_id(gmail, DONE_LABEL), body={"labelListVisibility": "labelHide"}).execute)
 
 def organize(gmail, calendar):
-    stats = {k: 0 for k in ("junk", "unsubscribed", "expired", *PLACES)}  # כולל "waiting"
+    stats = {k: 0 for k in ("junk", "unsubscribed", "expired", "archived", *PLACES)}  # כולל "waiting"
     unsubscribed = set()
     if MERGE:
         merge_old_labels(gmail, calendar, stats, unsubscribed)
 
     # 1) שולחים חסומים — כל מה שבתיבה, גם ישן (כולל 🚫 מיהלי ב-prefs.json)
-    blocked = rules.BLOCK + [e for e in PREFS["block"] if not e.startswith("word:")]
+    blocked = rules.BLOCK + rules.TRASH + [e for e in PREFS["block"] if not e.startswith("word:")]
     before = stats["junk"]
     with stage(BOT, "doorman", "בודק שולחים חסומים") as w:
         for msg in fetch(gmail, "in:inbox from:(" + " OR ".join(blocked) + ")", 500):
@@ -548,7 +564,19 @@ def organize(gmail, calendar):
                         gmail.users().messages().modify(userId="me", id=mail["id"], body={
                             "addLabelIds" if waiting else "removeLabelIds": [waiting_id]}).execute)
                     stats["waiting"] += waiting
-        w.done(f"{labeled(stats)} מיילים תויקו, {stats['expired']} שפג תוקפם נזרקו", labeled=labeled(stats), trashed=stats["expired"])
+
+        # 5) 📦 טופל ונשאר בתיבה יותר מ-14 יום → ארכיון; התווית נשארת. לא ⏳ ממתין לתשובה ולא מסומן בכוכב
+        done_id = label_id(gmail, DONE_LABEL)
+        if not done_id.startswith("<"):
+            for msg in fetch(gmail, f"older_than:{STALE_DAYS}d -is:starred", 300, ["INBOX", done_id]):
+                mail = metadata(gmail, msg["id"])
+                if waiting_id in mail["labels"]:
+                    continue
+                act(f"stale → archive: {mail['subject'][:50]}", gmail.users().messages().modify(
+                    userId="me", id=mail["id"], body={"removeLabelIds": ["INBOX"]}).execute)
+                stats["archived"] += 1
+        w.done(f"{labeled(stats)} מיילים תויקו, {stats['expired']} שפג תוקפם נזרקו, {stats['archived']} ישנים לארכיון",
+               labeled=labeled(stats), trashed=stats["expired"], archived=stats["archived"])
     return stats
 
 # =============================================================================
@@ -633,13 +661,17 @@ def handle_bill(gmail, calendar, mail: dict) -> bool:
         return handle_splitwise(mail, body, mail_date(full))
     source = bill_text(body)
     bill = ask_ai(BILL_PROMPT.format(body=source))
-    is_paid = bool(bill.get("is_paid"))
+    is_paid = bool(bill.get("is_paid")) or _matches(mail["sender"], rules.AUTO_PAID)
     merchant, amount, currency = bill.get("merchant", "לא צוין"), bill.get("amount", "?"), bill.get("currency", "₪")
     found = total_amount(f"{mail['snippet']}\n{source}")
     if found:  # הכלל קודם ל-AI
         amount, currency = (f"{found[0]:.2f}" if found[0] != int(found[0]) else str(int(found[0]))), found[1]
     elif not amount_in_text(amount, source):
         amount = "לא צוין"  # סכום שלא כתוב בחשבונית — לא מעבירים הלאה (גם לא ליומן)
+    elif currency in ("₪", "$"):
+        # 6.12 iCount: ה-PDF יוצא מילה-מילה בשורות ("כ / " / הס / 74 / .00") והכלל לא מוצא "סה"כ";
+        # סכום ה-AI שכתוב בחשבונית מספיק להצעה ✅/✖️ בבוט הכספים
+        found = money(amount), currency
     issued = issue_date(source)
     if str(bill.get("billing_period", "לא צוין")).strip() in ("", "לא צוין") and issued:
         bill["billing_period"] = f"{issued:%d/%m/%Y}"
@@ -713,7 +745,7 @@ JSON בלבד: {{"you_owe": מספר או null}}
 {text}"""
 
 def handle_splitwise(mail: dict, body: str, day) -> bool:
-    """הוצאה בדירה שמאור חייב בה → פריט "לשלם למקסים — חשמל 301 ₪" ב-💳 תשלומים. מחזיר "שולם?" (לתיבה או לארכיון)."""
+    """הוצאה בדירה שמאור חייב בה → פריט "לשלם למקסים — חשמל 301 ₪" ב-💳 תשלומים. מחזיר "לארכיון?"; רק עדכון להוצאה נשאר בתיבה."""
     parsed = parse_splitwise(mail["subject"], f"{mail['snippet']} {body}")
     if not parsed:
         return " updated by " not in mail["subject"]  # עדכון להוצאה — נשאר בתיבה שיראה; השאר לארכיון
@@ -735,7 +767,7 @@ def handle_splitwise(mail: dict, body: str, day) -> bool:
         f"💳 <b>{html.escape(name)}</b>\n📅 עד {day + timedelta(days=7):%d/%m}" + ("" if created else " (כבר ב-monday)"),
         [{"text": "📧 פתח את המייל", "url": gmail_link(mail["id"])}])
     SENT["receipts"] += 1
-    return False
+    return True  # 6.12: המשימה ב-monday וההצעה בבוט הכספים — המייל לארכיון
 
 def business_vendor(address: str, subject: str):
     """(ספק, מה, פרויקט) לקבלה של הוצאת עסק; None אם זה לא ספק עסקי או לא קבלה."""

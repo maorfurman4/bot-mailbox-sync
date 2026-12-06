@@ -90,7 +90,7 @@ assert m.placement("coupon") == ("🎟️ קופונים", False)
 assert m.placement("other") == ("📁 כללי", False)
 
 # ⌛ פג תוקף → לפח: כל מה שבאבטחה ובפיתוח אחרי יום; דיוור מערכת של אפקה אחרי יומיים
-assert m.EXPIRY_DAYS == {"security": 1, "dev": 1, "studies": 2}
+assert m.EXPIRY_DAYS == {"security": 1, "dev": 1, "studies": 2, "notice": 2}
 assert m.is_expired("security", "Your Vercel security code: 448014", "system@vercel.com")
 assert m.is_expired("security", "Security alert", "no-reply@accounts.google.com")
 assert m.is_expired("dev", "Preview deployment failed for amiret-prep", "notifications@vercel.com")
@@ -334,6 +334,43 @@ m.FINANCE_BOT_TOKEN = ""  # no finance bot → an open bill still reaches the re
 m.ask_ai = lambda prompt: {"merchant": "מקסים", "amount": "450", "is_paid": False}
 m.handle_bill(_G(), _G(), _mail)
 assert len(_receipts) == 2
+# 6.12: iCount PDF מפורק לשורות — הכלל לא מוצא סה"כ, סכום ה-AI שכתוב בטקסט עובר לבוט הכספים
+m.FINANCE_BOT_TOKEN = "x"
+m.extract_body = lambda *a: 'חשבונית מס קבלה\nכ\n"\nהס\n₪\n74\n.00\nתועצמאב\nםלוש'
+assert m.total_amount(m.extract_body()) is None
+m.ask_ai = lambda prompt: {"merchant": "MyNames", "amount": "74.00", "currency": "₪", "is_paid": True}
+_n = len(_posts)
+assert m.handle_bill(_G(), _G(), {**_mail, "sender": "outgoing@icount.co.il"}) is True
+assert len(_posts) == _n + 1 and _posts[-1]["amount"] == 74.0 and "kind" not in _posts[-1]
+m.ask_ai = lambda prompt: {"merchant": "MyNames", "amount": "99", "currency": "₪", "is_paid": True}  # לא בטקסט → לא נשלח
+_n = len(_posts)
+m.handle_bill(_G(), _G(), {**_mail, "sender": "outgoing@icount.co.il"})
+assert len(_posts) == _n
+# דומינו'ס: ה-AI אמר "לא שולם" — הכלל קובע ששולם, ולא נשלח "חשבון לתשלום"
+m.extract_body = lambda *a: "מצ\"ב חשבונית בעבור הזמנתך"
+m.ask_ai = lambda prompt: {"merchant": "דומינו'ס", "amount": "לא צוין", "currency": "₪", "is_paid": False}
+_n = len(_posts)
+assert m.handle_bill(_G(), _G(), {**_mail, "sender": "noreply@dominos.co.il"}) is True and len(_posts) == _n
 for k, v in _saved.items():
     setattr(m, k, v)
 print("bills ok")
+
+# 🧭 ניתוב 6.12 (מאור): monday לפח, פרסומת בסוגריים, ניוזלטר של שולח מוכר, כסף מאפקה, 📄 מסמכים, 🔔 התראות
+assert m.decide("notifications@monday.com", 'מחר: "שיעורי בית"', "studies") == "block"
+assert m.is_ad("6 סיבות לטוס עם Book a flight בדצמבר (פרסומת)")
+assert m.known_category("hello@news.planetcinema.co.il", "מאור, חנוכה בפלאנט", []) is None
+assert m.known_category("newsletter@bookaflight.co.il", "סילבסטר בחו״ל", []) is None
+assert m.known_category("noreply@bookaflight.co.il", "ההזמנה שלך", []) == "orders"
+assert m.known_category("ifatw@afeka.ac.il", "קבלה מצורפת", []) == "bill"
+assert m.known_category("noreply@taxes.gov.il", "תזכורת לתיאום מס", []) is None  # AI: חשוב או מסמכים
+assert m.decide("noreply@taxes.gov.il", "x", "other") == "important"
+assert m.known_category("harelinsurance@harel-group.co.il", "הדוח התקופתי שלך בפנסיה", []) == "docs"
+assert m.placement("docs") == ("📄 מסמכים", False) and m.placement("notice") == ("🔔 התראות", False)
+assert m.known_category("notice@info.aliexpress.com", "יש לך הודעות ממוכרים", []) == "notice"
+assert m.decide("noreply@tm.openai.com", "Your OpenAI API credit balance has $3.00 remaining", "notice") == "notice"
+assert m.decide("friend@gmail.com", "hey", "notice") == "important"    # אדם — לא נמחק אחרי יומיים
+assert m.decide("info@leumi.co.il", "עדכון", "notice") == "other"      # בנק — לא נמחק
+assert m.is_expired("notice", "x", "noreply@tm.openai.com")
+assert not m.is_expired("studies", "הופק עבורך מסמך חדש מסוג אישור", "sms@afeka.ac.il")
+assert m.parse_batch({"results": [{"i": 0, "category": "docs"}, {"i": 1, "category": "notice"}]}, 2) == {0: "docs", 1: "notice"}
+print("routing ok")
