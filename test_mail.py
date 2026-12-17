@@ -374,3 +374,20 @@ assert m.is_expired("notice", "x", "noreply@tm.openai.com")
 assert not m.is_expired("studies", "הופק עבורך מסמך חדש מסוג אישור", "sms@afeka.ac.il")
 assert m.parse_batch({"results": [{"i": 0, "category": "docs"}, {"i": 1, "category": "notice"}]}, 2) == {0: "docs", 1: "notice"}
 print("routing ok")
+
+# ⏳ ממתין לתשובה (17.12): רק אדם ששואל משהו, בתיבה, עד 30 יום, בלי כותרות של רשימת תפוצה
+NOW = 1_800_000_000_000
+def W(snippet, subject="נושא", sender="dana.cohen@gmail.com", days=5, headers=None, inbox=True):
+    return {"headers": headers or {}, "sender": sender, "subject": subject, "snippet": snippet,
+            "labels": ["INBOX"] if inbox else [], "date_ms": NOW - days * 86_400_000}
+assert m.waiting_for_reply(W("יש עוד מספר או דרך ליצור איתו קשר?"), NOW)
+assert m.waiting_for_reply(W("אשמח אם תשלח לי את הקובץ"), NOW)
+assert m.waiting_for_reply(W("Could you send the form by Sunday"), NOW)
+assert not m.waiting_for_reply(W("בדיקה בדיקה"), NOW)                                   # בדיקה
+assert not m.waiting_for_reply(W(""), NOW)                                              # תמונות בלי טקסט
+assert not m.waiting_for_reply(W("לחיצה אחת ואפשר להתחיל. רק לאשר את הכתובת"), NOW)     # אישור חשבון אוטומטי
+assert not m.waiting_for_reply(W("אשמח לתשובה?", headers={"List-Unsubscribe": "<x>"}), NOW)  # רשימת תפוצה
+assert not m.waiting_for_reply(W("אשמח לתשובה?", days=120), NOW)                        # ישן מדי
+assert not m.waiting_for_reply(W("אשמח לתשובה?", inbox=False), NOW)                     # כבר בארכיון
+assert not m.waiting_for_reply(W("can you?", sender="noreply@shop.com"), NOW)           # לא אדם
+print("waiting ok")
