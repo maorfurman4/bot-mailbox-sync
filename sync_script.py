@@ -210,6 +210,26 @@ def waiting_for_reply(mail: dict, now_ms: int) -> bool:
         return False
     return is_person(mail["sender"], mail["subject"]) and bool(ASKS.search(f"{mail['subject']} {mail['snippet']}"))
 
+def waiting_item(mail: dict, now_ms: int) -> dict:
+    """What Yahli's 07:00 list shows for a mail that waits for Maor's reply."""
+    name = parseaddr(mail.get("from", ""))[0].strip() or mail["sender"]
+    return {"subject": mail["subject"][:80], "from": name[:40], "days": max(0, (now_ms - mail.get("date_ms", now_ms)) // 86_400_000),
+            "url": f"https://mail.google.com/mail/u/0/#inbox/{mail['thread']}"}
+
+def share_waiting(items: list):
+    """The waiting list goes to AURA's aura_metrics ('mail_waiting'); Yahli's morning list reads it. Fails quietly."""
+    import aura_report
+    url, key = aura_report._config()
+    if DRY_RUN or not url or not key:
+        return
+    try:
+        requests.post(f"{url}/rest/v1/aura_metrics", timeout=15, json={"key": "mail_waiting", "value": items[:10],
+                      "updated_at": datetime.utcnow().isoformat() + "Z"},
+                      headers={"apikey": key, "Authorization": f"Bearer {key}", "Content-Type": "application/json",
+                               "Prefer": "resolution=merge-duplicates,return=minimal"}).raise_for_status()
+    except Exception as ex:
+        print(f"⚠️ waiting list not shared: {type(ex).__name__}")
+
 def i_replied(thread_labels: list) -> bool:
     return any("SENT" in labels for labels in thread_labels)
 
@@ -572,7 +592,7 @@ def organize(gmail, calendar):
         #    גם מה שכבר מסומן נבדק שוב (כולל מה שיצא מהתיבה), כדי שהתווית תרד ממה שכבר לא מחכה.
         important_id, waiting_id = label_id(gmail, PLACES["important"][0]), label_id(gmail, *PLACES["waiting"][::2])
         if not important_id.startswith("<"):
-            now_ms, seen = int(datetime.now().timestamp() * 1000), set()
+            now_ms, seen, waiting_list = int(datetime.now().timestamp() * 1000), set(), []
             candidates = fetch(gmail, f"in:inbox older_than:{WAITING_AFTER_DAYS}d", 200, [important_id])
             candidates += fetch(gmail, "", 100, [waiting_id]) if not waiting_id.startswith("<") else []
             for msg in candidates:
@@ -586,6 +606,9 @@ def organize(gmail, calendar):
                         gmail.users().messages().modify(userId="me", id=mail["id"], body={
                             "addLabelIds" if waiting else "removeLabelIds": [waiting_id]}).execute)
                     stats["waiting"] += waiting
+                if waiting:
+                    waiting_list.append(waiting_item(mail, now_ms))
+            share_waiting(waiting_list)
 
         # 5) 📦 טופל ונשאר בתיבה יותר מ-14 יום → ארכיון; התווית נשארת. לא ⏳ ממתין לתשובה ולא מסומן בכוכב
         done_id = label_id(gmail, DONE_LABEL)
