@@ -391,3 +391,10 @@ assert not m.waiting_for_reply(W("אשמח לתשובה?", days=120), NOW)      
 assert not m.waiting_for_reply(W("אשמח לתשובה?", inbox=False), NOW)                     # כבר בארכיון
 assert not m.waiting_for_reply(W("can you?", sender="noreply@shop.com"), NOW)           # לא אדם
 print("waiting ok")
+
+# ⏳ פריט לרשימת הבוקר של יהלי
+it = m.waiting_item({"from": '"דנה כהן" <dana.cohen@gmail.com>', "sender": "dana.cohen@gmail.com", "subject": "שאלה", "thread": "abc",
+                     "date_ms": NOW - 4 * 86_400_000}, NOW)
+assert it == {"subject": "שאלה", "from": "דנה כהן", "days": 4, "url": "https://mail.google.com/mail/u/0/#inbox/abc"}, it
+m.share_waiting([it])  # DRY_RUN: no network, no error
+print("waiting item ok")
