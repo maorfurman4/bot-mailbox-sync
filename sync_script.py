@@ -25,6 +25,7 @@ from google.auth.transport.requests import Request
 from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
 
+import habits
 import important
 import rules
 import subs
@@ -377,6 +378,8 @@ def ask_ai(prompt: str) -> dict:
 # ─── מיון ────────────────────────────────────────────────────────────────────
 # =============================================================================
 TRIAGE_PROMPT = """אתה ממיין את המייל של מאור — סטודנט להנדסת חשמל, מאבטח במשמרות, מפתח אפליקציות ובוטים.
+ליד חלק מהמיילים כתוב "הרגל": מה מאור עושה בפועל עם מיילים מהשולח הזה. מה שהוא אף פעם לא פותח הוא כנראה notice/other/junk,
+ומה שהוא תמיד פותח חשוב לו יותר. אדם פרטי, ממשלה, בנק ובריאות נשארים important גם בלי הרגל.
 לכל מייל ברשימה בחר קטגוריה אחת:
 important = אדם פרטי שכותב לו, ממשלה, בריאות, בנק, משפטי, עבודה, משהו שמחכה לתשובה או לטיפול
 docs = דוח תקופתי או מסמך ממוסד (פנסיה, גמל, ביטוח, ממשלה) שרק מעדכן ולא מבקש ממנו לעשות כלום
@@ -449,7 +452,7 @@ def classify_ai(unknown: list, result: dict) -> None:
     for start in range(0, len(unknown), 25):
         chunk = unknown[start:start + 25]
         listing = "\n".join(f'{i}. שולח: {m["from"]} | נושא: {m["subject"]} | תקציר: {m["snippet"][:200]}'
-                            for i, m in enumerate(chunk))
+                            + (f' | הרגל: {h}' if (h := habits.habit(HABITS, m["sender"])) else "") for i, m in enumerate(chunk))
         try:
             answers = parse_batch(ask_ai(TRIAGE_PROMPT.format(emails=listing)), len(chunk))
         except Exception as ex:
@@ -513,6 +516,44 @@ def merge_old_labels(gmail, calendar, stats, unsubscribed):
         act(f"delete label {name}", gmail.users().labels().delete(userId="me", id=lid).execute)
     act(f"hide label {DONE_LABEL}", gmail.users().labels().patch(
         userId="me", id=label_id(gmail, DONE_LABEL), body={"labelListVisibility": "labelHide"}).execute)
+
+HABITS: dict = {}  # {sender: {"n", "read"}} — 30 הימים האחרונים, מ-aura_metrics 'mail_habits'
+
+def learn_habits(gmail, today=None) -> None:
+    """פעם ביום: מה נפתח ומה לא, לכל שולח (30 יום). ב-1 לחודש: סיכום חודשי לטלגרם. כשל — שורה בדוח, המיון ממשיך."""
+    import aura_report
+    url, key = aura_report._config()
+    if not url or not key:
+        return
+    today = today or datetime.now().date()
+    try:
+        state = habits.load(url, key)
+        scan, month = habits.due(state, today)
+        if scan:
+            mails = []
+            for m in fetch(gmail, f"newer_than:{habits.SCAN_DAYS}d -in:sent -in:chats", habits.SCAN_LIMIT):
+                full = gmail.users().messages().get(userId="me", id=m["id"], format="metadata", metadataHeaders=["From"]).execute()
+                frm = next((h["value"] for h in full.get("payload", {}).get("headers", []) if h["name"] == "From"), "")
+                mails.append({"sender": sender_of(frm), "labels": full.get("labelIds", [])})
+            state.update(day=today.isoformat(), senders=habits.tally(mails))
+        HABITS.clear()
+        HABITS.update(state.get("senders", {}))
+        if month:
+            first = habits.prev_month(today)
+            span = f"after:{first:%Y/%m/%d} before:{today.replace(day=1):%Y/%m/%d}"
+            counts = {PLACES[c][0]: gmail.users().messages().list(userId="me", q=span, labelIds=[label_id(gmail, PLACES[c][0])],
+                                                                  maxResults=1).execute().get("resultSizeEstimate", 0)
+                      for c in PLACES if c != "waiting"}
+            waiting = gmail.users().messages().list(userId="me", labelIds=[label_id(gmail, PLACES["waiting"][0])],
+                                                    maxResults=1).execute().get("resultSizeEstimate", 0)
+            act("monthly mail summary → telegram", telegram, TELEGRAM_TOKEN, CHAT_ID,
+                habits.month_text(first, counts, HABITS, waiting))
+            state["month_sent"] = today.strftime("%Y-%m")
+        if (scan or month) and not DRY_RUN:
+            habits.save(url, key, state)
+        print(f"📈 habits: {len(HABITS)} senders, {len(habits.ignored(HABITS))} never opened" + (" · monthly summary" if month else ""))
+    except Exception as ex:
+        fail("הרגלי מייל / סיכום חודשי", ex)
 
 def organize(gmail, calendar):
     stats = {k: 0 for k in ("junk", "unsubscribed", "expired", "archived", *PLACES)}  # כולל "waiting"
@@ -1047,6 +1088,7 @@ def main():
     modes = [m for m, on in (("DRY RUN — no changes", DRY_RUN), ("ORGANIZE ALL", ORGANIZE_ALL), ("MERGE LABELS", MERGE),
                              ("TIDY INBOX", TIDY_INBOX)) if on]
     print(f"--- Mail manager {' | '.join(modes)} ---")
+    learn_habits(gmail)  # לפני המיון: הממיין החכם משתמש בהרגלים
     stats = organize(gmail, calendar)
     print("🏁 " + " ".join(f"{k}={v}" for k, v in stats.items()))
     if sent := {d: SENT[d] for d in DESTINATIONS if SENT[d]}:
