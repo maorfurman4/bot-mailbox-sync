@@ -195,6 +195,21 @@ def is_person(address: str, subject: str) -> bool:
         return False
     return domain in rules.PERSONAL_DOMAINS or bool(re.search(r"[._]", local))
 
+WAITING_MAX_DAYS = 30
+# shortcut: Gmail's snippet is ~200 chars, a question further down is missed; read the body if that shows up in practice
+ASKS = re.compile(r"\?|(?<!\w)(?:אשמח|תוכל\w*|אפשר\s+ל|מחכה\s+ל|תחזור\s+אלי\w*|תעדכן\w*|נא\s+ל|please|could you|can you|let me know)(?!\w)", re.I)
+
+def waiting_for_reply(mail: dict, now_ms: int) -> bool:
+    """⏳ only for a person's mail in the inbox that asks something and is under WAITING_MAX_DAYS old (the reply check
+    comes after). 17.12: of 8 labelled mails ~1 waited: account confirmations from a gmail address, tests, photo
+    shares, an archived notice, a 4-month-old mail."""
+    h = mail["headers"]
+    if "INBOX" not in mail["labels"] or "List-Unsubscribe" in h or "List-Id" in h or h.get("Precedence", "").lower() in ("bulk", "list"):
+        return False
+    if now_ms - mail.get("date_ms", now_ms) > WAITING_MAX_DAYS * 86_400_000:
+        return False
+    return is_person(mail["sender"], mail["subject"]) and bool(ASKS.search(f"{mail['subject']} {mail['snippet']}"))
+
 def i_replied(thread_labels: list) -> bool:
     return any("SENT" in labels for labels in thread_labels)
 
@@ -398,7 +413,7 @@ def metadata(gmail, msg_id: str) -> dict:
     headers = {h["name"]: h["value"] for h in full.get("payload", {}).get("headers", [])}
     return {"id": msg_id, "headers": headers, "from": headers.get("From", ""), "sender": sender_of(headers.get("From", "")),
             "subject": headers.get("Subject", "(ללא נושא)"), "snippet": html.unescape(full.get("snippet", "")),
-            "labels": full.get("labelIds", []), "thread": full.get("threadId")}
+            "labels": full.get("labelIds", []), "thread": full.get("threadId"), "date_ms": int(full.get("internalDate") or 0)}
 
 def replied(gmail, mail: dict) -> bool:
     thread = gmail.users().threads().get(userId="me", id=mail["thread"], format="minimal").execute()
@@ -553,12 +568,19 @@ def organize(gmail, calendar):
                         gmail.users().messages().trash(userId="me", id=mail["id"]).execute)
                     stats["expired"] += 1
 
-        # 4) ⏳ ממתין לתשובה — מייל חשוב מאדם, בתיבה יותר מ-3 ימים, ועוד לא ענית בשיחה
+        # 4) ⏳ ממתין לתשובה — מייל חשוב מאדם ששואל משהו, בתיבה 3 עד 30 ימים, ועוד לא ענית בשיחה.
+        #    גם מה שכבר מסומן נבדק שוב (כולל מה שיצא מהתיבה), כדי שהתווית תרד ממה שכבר לא מחכה.
         important_id, waiting_id = label_id(gmail, PLACES["important"][0]), label_id(gmail, *PLACES["waiting"][::2])
         if not important_id.startswith("<"):
-            for msg in fetch(gmail, f"in:inbox older_than:{WAITING_AFTER_DAYS}d", 200, [important_id]):
+            now_ms, seen = int(datetime.now().timestamp() * 1000), set()
+            candidates = fetch(gmail, f"in:inbox older_than:{WAITING_AFTER_DAYS}d", 200, [important_id])
+            candidates += fetch(gmail, "", 100, [waiting_id]) if not waiting_id.startswith("<") else []
+            for msg in candidates:
+                if msg["id"] in seen:
+                    continue
+                seen.add(msg["id"])
                 mail = metadata(gmail, msg["id"])
-                waiting = is_person(mail["sender"], mail["subject"]) and not replied(gmail, mail)
+                waiting = waiting_for_reply(mail, now_ms) and not replied(gmail, mail)
                 if waiting != (waiting_id in mail["labels"]):  # להוסיף, או להוריד אחרי שענית
                     act(f"{'⏳ waiting' if waiting else '✔️ replied'}: {mail['subject'][:50]}",
                         gmail.users().messages().modify(userId="me", id=mail["id"], body={
