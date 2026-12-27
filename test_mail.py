@@ -35,7 +35,7 @@ assert m.decide("no-reply@mail.instagram.com", "see more in your feed", "other")
 assert m.decide("info@max-finance.co.il", "הבחירה עליכם – הקאשבק עלינו. פרסומת", "junk") == "junk"  # מוגן, אבל פרסומת
 assert m.decide("noreply@openai.com", "Your API credit balance has $3.00 remaining", "junk") == "other"
 assert m.decide("inbal_shahar@mod.gov.il", "אגף השיקום", "other") == "important"
-assert m.decide("sms@afeka.ac.il", "x", "junk") == "other"  # מוגן
+assert m.decide("sms@afeka.ac.il", "x", "junk") == "junk"  # 27.12: דיוור מערכת של אפקה בלי מילות מפתח — לפח
 assert m.decide("news@shop.com", "מבצע", "junk") == "junk"
 assert m.decide("noreply@meiavivim.co.il", "חשבון מים תקופתי", "bill") == "bill"
 assert m.decide("store@carrefour.co.il", "שובר מתנה", "coupon") == "coupon"
@@ -71,7 +71,7 @@ assert m.known_category("noreply@dominos.co.il", "החשבונית שלך מדו
 assert m.known_category("noreply@bookaflight.co.il", "ההזמנה שלך", []) == "orders"
 assert m.known_category("news@shop.com", "מבצע", ["CATEGORY_PROMOTIONS"]) == "junk"  # Gmail כבר מיין
 assert m.known_category("info@max-finance.co.il", "פירוט חיובים חודשי", ["CATEGORY_PROMOTIONS"]) == "bill"  # מוכר גובר
-assert m.known_category("info@max-finance.co.il", "x", ["CATEGORY_PROMOTIONS"]) is None  # בלי מילות קבלה, ומוגן → AI
+assert m.known_category("info@max-finance.co.il", "x", ["CATEGORY_PROMOTIONS"]) == "junk"  # 27.12: פרסומת לפח גם משולח מוגן
 assert m.known_category("news@bank.co.il", "חשבונית", ["CATEGORY_PROMOTIONS"]) is None  # מוגן — שואלים AI
 assert m.known_category("someone@shop.com", "hello", ["CATEGORY_UPDATES"]) is None
 assert m.known_category("aryehlayani426@gmail.com", "(ללא נושא)", []) == "important"  # אנשים פרטיים
@@ -81,7 +81,7 @@ assert m.decide("donotreply@digital.gov.il", "מכשיר חדש נקשר לחש�
 assert m.placement("important") == ("📬 חשוב", True)
 assert m.placement("bill", paid=False) == ("🧾 חשבונות", True)
 assert m.placement("bill", paid=True) == ("🧾 חשבונות", False)
-assert m.placement("studies") == ("🎓 לימודים", True)
+assert m.placement("studies") == ("🎓 לימודים", False)  # 27.12: בתיבה רק עם ציון/בחינה
 assert m.placement("waiting") == ("⏳ ממתין לתשובה", True)
 assert m.placement("security") == ("🔐 אבטחה", True)
 assert m.placement("dev") == ("💻 פיתוח", False)
@@ -106,7 +106,8 @@ assert m.is_afeka_system("sms@afeka.ac.il") and m.is_afeka_system("targilim@afek
 assert m.is_afeka_system("helpdesk@afeka.ac.il") and not m.is_afeka_system("batia@afeka.ac.il")
 assert m.is_afeka_system("teachingbox@afeka.ac.il") and m.is_afeka_system("learning@afeka.ac.il")  # TeachingBox — לא צריך
 assert m.placement("studies", address="sms@afeka.ac.il") == ("🎓 לימודים", False)
-assert m.placement("studies", address="ramie@afeka.ac.il") == ("🎓 לימודים", True)
+assert m.placement("studies", address="ramie@afeka.ac.il") == ("🎓 לימודים", False)  # 27.12: מרצה בלי מילת מפתח — ארכיון
+assert m.placement("studies", address="ramie@afeka.ac.il", subject="מועד ב בקורס") == ("🎓 לימודים", True)
 
 # שיחה שענית בה — לא נמחקת ולא "ממתינה לתשובה"
 assert m.i_replied([["INBOX"], ["SENT"]]) and not m.i_replied([["INBOX"], ["INBOX", "UNREAD"]])
@@ -362,7 +363,7 @@ assert m.known_category("hello@news.planetcinema.co.il", "מאור, חנוכה �
 assert m.known_category("newsletter@bookaflight.co.il", "סילבסטר בחו״ל", []) is None
 assert m.known_category("noreply@bookaflight.co.il", "ההזמנה שלך", []) == "orders"
 assert m.known_category("ifatw@afeka.ac.il", "קבלה מצורפת", []) == "bill"
-assert m.known_category("noreply@taxes.gov.il", "תזכורת לתיאום מס", []) is None  # AI: חשוב או מסמכים
+assert m.known_category("noreply@taxes.gov.il", "תזכורת לתיאום מס", []) == "important"  # 27.12: gov.il תמיד חשוב, בלי AI
 assert m.decide("noreply@taxes.gov.il", "x", "other") == "important"
 assert m.known_category("harelinsurance@harel-group.co.il", "הדוח התקופתי שלך בפנסיה", []) == "docs"
 assert m.placement("docs") == ("📄 מסמכים", False) and m.placement("notice") == ("🔔 התראות", False)
@@ -398,3 +399,46 @@ it = m.waiting_item({"from": '"דנה כהן" <dana.cohen@gmail.com>', "sender":
 assert it == {"subject": "שאלה", "from": "דנה כהן", "days": 4, "url": "https://mail.google.com/mail/u/0/#inbox/abc"}, it
 m.share_waiting([it])  # DRY_RUN: no network, no error
 print("waiting item ok")
+
+# 27.12 המפרט — 🛡️ השומר: לא נזרקים לעולם
+assert m.guard("x@afeka.ac.il", "פורסם ציון בקורס") == ("studies", True)
+assert m.guard("x@afeka.ac.il", "מפגש בוגרים") is None
+assert m.guard("a@mod.gov.il", "עדכון") == ("important", True)
+assert m.guard("noReply@postil.co.il".lower(), "הודעה על משלוח שמספרו RS0018793613Q") == ("orders", False)
+assert m.guard("id_amilut@postil.com", "RN0048691326Y - מספר מעקב", "המשלוח נדרש לאישור ויתכנו עלויות שחרור") == ("orders", True)
+assert m.guard("transaction@notice.aliexpress.com", "חבילה מס' GH001495107: עם חברת המשלוחים המקומית") == ("orders", False)
+assert m.guard("transaction@notice.aliexpress.com", "הזמנה מס' 1124707346340240: אושרה") is None  # הזמנה, לא משלוח
+assert m.guard("shop@example.com", "Your package AB123456789CD has shipped") == ("orders", False)
+assert m.guard("shop@example.com", "SALE2026 50% off") is None
+assert m.decide("a@mod.gov.il", "מבצע", "junk") == "important"                     # gov.il גובר על "זבל"
+assert m.decide("transaction@notice.aliexpress.com", "חבילה מס' PH8004499707: במדינה", "notice") == "orders"  # לא 🔔 (נמחק)
+assert m.known_category("a@mod.gov.il", "הודעה", ["CATEGORY_PROMOTIONS"]) == "important"
+assert m.placement("orders", address="id_amilut@postil.com", subject="RN0048691326Y", snippet="נדרש לאישור") == ("✈️ הזמנות ונסיעות", True)
+assert m.placement("orders", address="shop@example.com", subject="ההזמנה שלך") == ("✈️ הזמנות ונסיעות", False)
+
+# 27.12 — לזרוק בכוונה
+assert m.decide("no-reply@accounts.google.com", "Security alert: new sign-in on Mac", "security") == "junk"
+assert m.decide("no-reply@accounts.google.com", "Suspicious sign-in attempt blocked", "security") == "security"
+assert m.decide("account-security-noreply@accountprotection.microsoft.com", "Microsoft account security code", "security") == "junk"
+assert m.decide("donotreply@digital.gov.il", "מכשיר חדש נקשר לחשבונך", "important") == "security"  # לא Google/Microsoft
+assert m.decide("notifications@vercel.com", "Preview deployment ready", "dev") == "junk"
+assert m.decide("notifications@vercel.com", "Failed production deployment", "dev") == "dev"
+assert m.decide("invoice+statements@vercel.com", "Your receipt from Vercel", "dev") == "dev"   # חשבונית → בוט הכספים
+assert m.decide("system@vercel.com", "Your Vercel security code: 448014", "security") == "junk"
+assert m.decide("notifications@github.com", "PR #51", "dev") == "block"
+assert m.decide("teachingbox@afeka.ac.il", "חומר חדש בקורס", "studies") == "junk"
+assert m.decide("teachingbox@afeka.ac.il", "פורסמו ציוני הבחינה", "studies") == "studies"   # השומר גובר
+assert m.decide("lecturer@afeka.ac.il", "חומר לשבוע הבא", "studies") == "studies"         # אדם — ארכיון, לא פח
+assert m.known_category("info@wolt.com", "20% הנחה הערב", ["CATEGORY_PROMOTIONS"]) == "junk"
+assert m.known_category("info@wolt.com", "הקבלה שלך", ["CATEGORY_PROMOTIONS"]) == "bill"
+assert m.decide("ae-item-radar01@newarrival.aliexpress.com", "new for you", "other") == "block"
+assert m.decide("promotion@aliexpress.com", "sale", "other") == "block"
+assert m.placement("dev", address="notifications@vercel.com", subject="Failed production deployment") == ("💻 פיתוח", True)
+
+# 27.12 — ארכיון = נקרא; ביטול הרשמה בפעם השלישית בחודש
+assert m.archive_body(["L"], ["UNREAD", "INBOX"], "R") == {"addLabelIds": ["L", "R"], "removeLabelIds": ["INBOX", "UNREAD"]}
+assert m.archive_body(["L"], ["INBOX"], "R") == {"addLabelIds": ["L"], "removeLabelIds": ["INBOX"]}  # מאור כבר קרא
+assert m.archive_body([], ["UNREAD"], "<dry>") == {"addLabelIds": [], "removeLabelIds": ["INBOX", "UNREAD"]}
+assert m.should_unsubscribe(2, False, True) and not m.should_unsubscribe(1, False, True)
+assert not m.should_unsubscribe(5, True, True) and not m.should_unsubscribe(5, False, False)
+print("spec 27.12 ok")

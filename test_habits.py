@@ -64,3 +64,7 @@ before = len(m.FAILURES)
 m.learn_habits(G(), date(2027, 1, 2))
 assert len(m.FAILURES) == before + 1 and "הרגלי מייל" in m.FAILURES[-1]
 print("habits ok")
+
+# 27.12: מה שהבוט סימן כנקרא (בארכיון/בפח) לא נחשב "נפתח"
+assert H.tally([{"sender": "a@x.com", "labels": ["R"]}, {"sender": "a@x.com", "labels": []}], "R") == {"a@x.com": {"n": 2, "read": 1}}
+print("bot read ok")

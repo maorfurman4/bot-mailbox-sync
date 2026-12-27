@@ -9,13 +9,13 @@ import requests
 SCAN_DAYS, SCAN_LIMIT = 30, 300
 MIN_MAILS = 4  # פחות מזה — אין מספיק כדי ללמוד
 
-def tally(mails: list) -> dict:
-    """[{sender, labels}] → {sender: {"n", "read"}}. נפתח = אין UNREAD."""
+def tally(mails: list, bot_read: str = "") -> dict:
+    """[{sender, labels}] → {sender: {"n", "read"}}. נפתח = אין UNREAD, ולא הבוט סימן נקרא (bot_read, 27.12)."""
     out = {}
     for m in mails:
         s = out.setdefault(m["sender"], {"n": 0, "read": 0})
         s["n"] += 1
-        s["read"] += "UNREAD" not in m["labels"]
+        s["read"] += "UNREAD" not in m["labels"] and not (bot_read and bot_read in m["labels"])
     return out
 
 def habit(senders: dict, sender: str) -> str:
