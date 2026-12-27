@@ -188,7 +188,7 @@ def guard(address: str, subject: str, snippet: str = ""):
 def decide(address: str, subject: str, category: str, snippet: str = "") -> str:
     """אבטחה > שומר > חסימה > פרסומת > הגנה > קטגוריה; שולח ממשלתי/בריאות תמיד "חשוב"."""
     if re.search(rules.SECURITY_SUBJECT, subject or "", re.I) or address.split("@")[0] in ("security", "account", "accounts"):
-        if _matches(address, rules.SECURITY_SENDERS) and not re.search(rules.SECURITY_ANOMALY, subject or "", re.I):
+        if _matches(address, rules.SECURITY_SENDERS) and not re.search(rules.SECURITY_ANOMALY, f"{subject} {snippet}", re.I):
             return "junk"  # 27.12: התראה שגרתית של Google/Microsoft — לפח
         if _matches(address, ["vercel.com"]) and not re.search(rules.VERCEL_KEEP, subject or "", re.I):
             return "junk"

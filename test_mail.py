@@ -419,6 +419,8 @@ assert m.placement("orders", address="shop@example.com", subject="ההזמנה �
 # 27.12 — לזרוק בכוונה
 assert m.decide("no-reply@accounts.google.com", "Security alert: new sign-in on Mac", "security") == "junk"
 assert m.decide("no-reply@accounts.google.com", "Suspicious sign-in attempt blocked", "security") == "security"
+assert m.decide("account-security-noreply@accountprotection.microsoft.com", "פעילות כניסה לא שגרתית בחשבון Microsoft", "security") == "security"
+assert m.decide("no-reply@accounts.google.com", "Security alert", "security", "זיהינו כניסה חשודה") == "security"  # לפי התקציר
 assert m.decide("account-security-noreply@accountprotection.microsoft.com", "Microsoft account security code", "security") == "junk"
 assert m.decide("donotreply@digital.gov.il", "מכשיר חדש נקשר לחשבונך", "important") == "security"  # לא Google/Microsoft
 assert m.decide("notifications@vercel.com", "Preview deployment ready", "dev") == "junk"

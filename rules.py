@@ -126,6 +126,6 @@ SHIP_STATUS = (r"נאספ\w*|נשלח\w*|בדרך|הגיע\w*|במדינה|נמ�
 # 🔐 התראות אבטחה של Google/Microsoft → לפח, חוץ מחריגה אמיתית (לפי הנושא, בלי AI)
 SECURITY_SENDERS = ["google.com", "microsoft.com", "microsoftonline.com"]
 SECURITY_ANOMALY = (r"suspicious|unusual|blocked|critical|someone (?:has|tried|may)|"
-                    r"ניסיון|חשוד|חשודה|חריג|חריגה|נחסם|נחסמה")
+                    r"ניסיון|חשוד|חשודה|חריג|חריגה|נחסם|נחסמה|לא שגרתי\w*|לא מוכר\w*|unrecognized")
 # 💻 Vercel → לפח, חוץ מפריסה שנכשלה או כניסה חדשה
 VERCEL_KEEP = r"fail|error|new login|sign.?in from|new sign.?in"
