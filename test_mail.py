@@ -460,3 +460,25 @@ assert not m.is_repeat(None, {**mk("news@shop.com", "Weekly update"), "id": "1"}
 assert m.is_repeat(None, {**mk("news@shop.com", "weekly update"), "id": "2"}, "<dry>")  # באותה ריצה
 m.SEEN_KEYS.clear()
 print("dedup ok")
+
+# 27.12 — דדליין: תזכורת יומיים ויום לפני, ויציאה מהתיבה יום אחרי
+b = m.deadline_body("mid1", "💳 לשלם", "2027-01-10")
+assert b["reminders"] == {"useDefault": False, "overrides": [{"method": "popup", "minutes": 2880}, {"method": "popup", "minutes": 1440}]}
+assert b["start"] == {"date": "2027-01-10"} and b["end"] == {"date": "2027-01-11"}
+assert b["extendedProperties"]["private"]["mailbot"] == "mid1"
+from datetime import date as _d  # noqa: E402
+ev = lambda mid, day: {"start": {"date": day}, "extendedProperties": {"private": {"mailbot": mid}}}  # noqa: E731
+assert m.past_deadlines([ev("a", "2027-01-10"), ev("b", "2027-01-11"), {"start": {"date": "2027-01-01"}}], _d(2027, 1, 12)) == ["a"]
+
+# 27.12 — ⏳ מייל ששלחת ואין עליו תשובה 3 עד 30 ימים
+D = 86_400_000
+now = 100 * D
+sent = lambda to, days: {"labelIds": ["SENT"], "internalDate": str(now - days * D),  # noqa: E731
+                         "payload": {"headers": [{"name": "To", "value": to}]}}
+assert m.awaiting_reply([sent("dana@example.com", 4)], "me@x.com", now)
+assert not m.awaiting_reply([sent("dana@example.com", 1)], "me@x.com", now)          # עוד לא 3 ימים
+assert not m.awaiting_reply([sent("dana@example.com", 40)], "me@x.com", now)         # יותר מ-30
+assert not m.awaiting_reply([sent("me@x.com", 4)], "me@x.com", now)                  # לעצמך
+assert not m.awaiting_reply([sent("noreply@shop.com", 4)], "me@x.com", now)          # noreply
+assert not m.awaiting_reply([sent("dana@example.com", 5), {"labelIds": ["INBOX"], "internalDate": str(now)}], "me@x.com", now)  # ענו
+print("deadline + waiting ok")

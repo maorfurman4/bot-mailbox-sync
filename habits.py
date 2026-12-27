@@ -32,7 +32,7 @@ def habit(senders: dict, sender: str) -> str:
 def ignored(senders: dict) -> list:
     return sorted((x for x, s in senders.items() if s["n"] >= MIN_MAILS and s["read"] == 0), key=lambda x: -senders[x]["n"])
 
-def month_text(month: date, counts: dict, senders: dict, waiting: int) -> str:
+def month_text(month: date, counts: dict, senders: dict, waiting: int, unsubscribed: list = ()) -> str:
     """counts: {"📬 חשוב": 12, ...} מתוויות Gmail של החודש שעבר."""
     from html import escape
     names = ["ינואר", "פברואר", "מרץ", "אפריל", "מאי", "יוני", "יולי", "אוגוסט", "ספטמבר", "אוקטובר", "נובמבר", "דצמבר"]
@@ -44,6 +44,8 @@ def month_text(month: date, counts: dict, senders: dict, waiting: int) -> str:
         lines.append("‏<b>שלחו הכי הרבה:</b> " + " · ".join(f"{escape(x)} ({n})" for x, n in top))
     if waiting:
         lines.append(f"‏⏳ מחכים לתשובה שלך: {waiting}")
+    if unsubscribed:  # 27.12: שולח פרסומי שנזרק 3 פעמים בחודש
+        lines.append(f"‏🚫 <b>ביטלתי הרשמה ({len(unsubscribed)}):</b> " + " · ".join(escape(x) for x in unsubscribed[:10]))
     skip = ignored(senders)[:5]
     if skip:
         lines.append("‏<b>לא פתחת אף מייל מהם:</b> " + " · ".join(escape(x) for x in skip))

@@ -68,3 +68,8 @@ print("habits ok")
 # 27.12: מה שהבוט סימן כנקרא (בארכיון/בפח) לא נחשב "נפתח"
 assert H.tally([{"sender": "a@x.com", "labels": ["R"]}, {"sender": "a@x.com", "labels": []}], "R") == {"a@x.com": {"n": 2, "read": 1}}
 print("bot read ok")
+
+t = H.month_text(date(2026, 12, 1), {}, {}, 0, ["news@shop.com"])
+assert "ביטלתי הרשמה (1)" in t and "news@shop.com" in t
+assert "ביטלתי" not in H.month_text(date(2026, 12, 1), {}, {}, 0)
+print("unsub summary ok")
