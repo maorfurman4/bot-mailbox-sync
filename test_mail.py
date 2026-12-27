@@ -462,6 +462,8 @@ assert not m.can_dedup(mk("x@accountprotection.microsoft.com", "פעילות כ�
 m.SEEN_KEYS.clear()
 assert not m.is_repeat(None, {**mk("news@shop.com", "Weekly update"), "id": "1"}, "<dry>")
 assert m.is_repeat(None, {**mk("news@shop.com", "weekly update"), "id": "2"}, "<dry>")  # באותה ריצה
+assert not m.is_repeat(None, {**mk("news@shop.com", "Weekly update"), "id": "1"}, "<dry>")  # אותו מייל פעמיים
+assert not m.can_dedup({"sender": "id_amilut@postil.com", "subject": "RN0048691326Y - מספר מעקב", "snippet": "נדרש לאישור"})
 m.SEEN_KEYS.clear()
 print("dedup ok")
 

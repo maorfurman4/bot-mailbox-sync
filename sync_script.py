@@ -564,7 +564,7 @@ def classify_ai(unknown: list, result: dict) -> None:
             result[m["id"]] = answers.get(i, "other")  # בלי תשובה → כללי (לא נמחק)
 
 DEDUP_DAYS = 7
-SEEN_KEYS: set = set()
+SEEN_KEYS: dict = {}  # מפתח → מזהה המייל הראשון בריצה
 
 def dedup_key(address: str, subject: str, snippet: str = "") -> str:
     """27.12: שולח + מספר מעקב + סטטוס, או שולח + נושא מנורמל. סטטוס אחר = מייל חדש."""
@@ -578,7 +578,7 @@ def dedup_key(address: str, subject: str, snippet: str = "") -> str:
 def can_dedup(mail: dict) -> bool:
     """לא בודקים: אדם, מה שהשומר מגן עליו (חוץ ממשלוח), קבלה או הזמנה (שתי הזמנות זהות הן שתי רכישות)."""
     g = guard(mail["sender"], mail["subject"], mail["snippet"])
-    shipping = bool(g and g[0] == "orders")
+    shipping = bool(g and g[0] == "orders" and not g[1])  # משלוח שצריך לאסוף/לשלם — נשאר, גם אם חוזר
     return not (is_person(mail["sender"], mail["subject"]) or (g and not shipping)
                 or (_matches(mail["sender"], rules.PROTECT) and not shipping)  # אפקה, בנק, אנשים: תשובה דומה היא לא כפילות
                 or re.search(rules.SECURITY_ANOMALY, mail["subject"] or "", re.I)
@@ -588,9 +588,8 @@ def can_dedup(mail: dict) -> bool:
 def is_repeat(gmail, mail: dict, done_id: str) -> bool:
     """אותו מפתח בריצה הזו, או במייל שכבר טופל ב-7 הימים האחרונים."""
     key = dedup_key(mail["sender"], mail["subject"], mail["snippet"])
-    if key in SEEN_KEYS:
-        return True
-    SEEN_KEYS.add(key)
+    if SEEN_KEYS.setdefault(key, mail["id"]) != mail["id"]:
+        return True  # אותו מייל שנבדק פעמיים (חדש ואז בסידור התיבה) הוא לא חזרה
     if done_id.startswith("<"):
         return False
     t = re.search(rules.TRACKING_NUMBER, f"{mail['subject']} {mail['snippet']}")
