@@ -442,3 +442,21 @@ assert m.archive_body([], ["UNREAD"], "<dry>") == {"addLabelIds": [], "removeLab
 assert m.should_unsubscribe(2, False, True) and not m.should_unsubscribe(1, False, True)
 assert not m.should_unsubscribe(5, True, True) and not m.should_unsubscribe(5, False, False)
 print("spec 27.12 ok")
+
+# 27.12 — כפילויות: אותו מספר מעקב ואותו סטטוס = חזרה; סטטוס אחר = חדש
+a = m.dedup_key("t@notice.aliexpress.com", "חבילה מס' RN0048850866Y: במדינה/באזור שלכם")
+assert a == m.dedup_key("t@notice.aliexpress.com", "חבילה מס' RN0048850866Y: במדינה/באזור שלכם", "עוד טקסט")
+assert a != m.dedup_key("t@notice.aliexpress.com", "חבילה מס' RN0048850866Y: נמסרה")
+assert m.dedup_key("n@shop.com", "Re: Weekly  Update") == m.dedup_key("n@shop.com", "weekly update")
+assert m.dedup_key("n@shop.com", "Your code 123456") != m.dedup_key("n@shop.com", "Your code 654321")
+mk = lambda s, subj: {"sender": s, "subject": subj, "snippet": ""}  # noqa: E731
+assert not m.can_dedup(mk("friend@gmail.com", "שאלה"))                 # אדם
+assert not m.can_dedup(mk("a@mod.gov.il", "עדכון"))                    # השומר
+assert m.can_dedup(mk("t@notice.aliexpress.com", "חבילה מס' RN0048850866Y: במדינה"))  # משלוח — כן נבדק
+assert not m.can_dedup(mk("info@wolt.com", "הקבלה שלך"))               # קבלה
+assert m.can_dedup(mk("news@shop.com", "Weekly update"))
+m.SEEN_KEYS.clear()
+assert not m.is_repeat(None, {**mk("news@shop.com", "Weekly update"), "id": "1"}, "<dry>")
+assert m.is_repeat(None, {**mk("news@shop.com", "weekly update"), "id": "2"}, "<dry>")  # באותה ריצה
+m.SEEN_KEYS.clear()
+print("dedup ok")

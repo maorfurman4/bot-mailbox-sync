@@ -546,9 +546,57 @@ def classify_ai(unknown: list, result: dict) -> None:
         for i, m in enumerate(chunk):
             result[m["id"]] = answers.get(i, "other")  # בלי תשובה → כללי (לא נמחק)
 
+DEDUP_DAYS = 7
+SEEN_KEYS: set = set()
+
+def dedup_key(address: str, subject: str, snippet: str = "") -> str:
+    """27.12: שולח + מספר מעקב + סטטוס, או שולח + נושא מנורמל. סטטוס אחר = מייל חדש."""
+    text = f"{subject or ''} {snippet or ''}"
+    if (t := re.search(rules.TRACKING_NUMBER, subject or "") or re.search(rules.TRACKING_NUMBER, text)):
+        status = re.search(rules.SHIP_STATUS, subject or "", re.I) or re.search(rules.SHIP_STATUS, text, re.I)
+        return f"{address}|{t.group(0)}|{status.group(0).lower() if status else ''}"
+    norm = re.sub(r"^\s*((re|fwd?|הע|השב)\s*:\s*)+", "", (subject or "").lower(), flags=re.I)
+    return f"{address}|{' '.join(norm.split())}"
+
+def can_dedup(mail: dict) -> bool:
+    """לא בודקים: אדם, מה שהשומר מגן עליו (חוץ ממשלוח), קבלה או הזמנה (שתי הזמנות זהות הן שתי רכישות)."""
+    g = guard(mail["sender"], mail["subject"], mail["snippet"])
+    return not (is_person(mail["sender"], mail["subject"]) or (g and g[0] != "orders")
+                or re.search(rules.RECEIPT_SUBJECT, mail["subject"] or "", re.I) or is_order(mail["sender"], mail["subject"])
+                or _matches(mail["sender"], rules.KNOWN["bill"]))
+
+def is_repeat(gmail, mail: dict, done_id: str) -> bool:
+    """אותו מפתח בריצה הזו, או במייל שכבר טופל ב-7 הימים האחרונים."""
+    key = dedup_key(mail["sender"], mail["subject"], mail["snippet"])
+    if key in SEEN_KEYS:
+        return True
+    SEEN_KEYS.add(key)
+    if done_id.startswith("<"):
+        return False
+    t = re.search(rules.TRACKING_NUMBER, f"{mail['subject']} {mail['snippet']}")
+    words = re.sub(r'["\\()]', " ", mail["subject"] or "").split()[:8]
+    q = f"from:{mail['sender']} newer_than:{DEDUP_DAYS}d -in:trash " + (f'"{t.group(0)}"' if t else f'subject:({" ".join(words)})')
+    return any(msg["id"] != mail["id"] and dedup_key(**{k: v for k, v in metadata(gmail, msg["id"]).items()
+                                                        if k in ("subject", "snippet")}, address=mail["sender"]) == key
+               for msg in fetch(gmail, q, 5, [done_id]))
+
 def apply_labels(gmail, calendar, mails, stats, unsubscribed, *, move: bool, notify: bool, merging: bool = False):
     """מיון → תווית. move: להזיז לתיבה/ממנה; notify: חשבון לטלגרם ויומן; merging: מיזוג התוויות הישנות."""
     done_id = label_id(gmail, DONE_LABEL)
+    if move and not merging:  # 27.12: שומר → כפילויות (7 ימים) → מיון. כפילות — לפח בשקט, בלי AI
+        fresh = []
+        for mail in mails:
+            try:
+                repeat = can_dedup(mail) and is_repeat(gmail, mail, done_id)
+            except Exception as ex:
+                fail(f"כפילויות: {mail['subject'][:40]}", ex)
+                repeat = False
+            if repeat:
+                print(public(f"🔁 repeat: {mail['sender']} | {mail['subject'][:60]}"))
+                junk(gmail, mail, unsubscribed, stats, silent=True)
+            else:
+                fresh.append(mail)
+        mails = fresh
     categories = classify(mails)
     before = labeled(stats)
     with stage(BOT, "filer", f"מתייק {len(mails)} מיילים") as w:
