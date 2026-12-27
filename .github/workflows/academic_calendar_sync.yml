@@ -19,6 +19,10 @@ on:
         description: "כל מה שבתיבה מקבל תווית ועובר למקום שלו (חד-פעמי, בלי טלגרם ויומן)"
         type: boolean
         default: false
+      cleanup_threads:
+        description: "חד-פעמי (ענף בדיקה בלבד): מזהי שרשורים לארכיון, + נקרא לכל מה שמחוץ לתיבה, + מחיקת טיוטות ריקות"
+        type: string
+        default: ""
       merge_labels:
         description: "להעביר את התוויות הישנות לתוויות החדשות ולמחוק אותן (חד-פעמי)"
         type: boolean
@@ -60,4 +64,5 @@ jobs:
           # AURA HQ (המשרד): בלי שני אלה הבוט פשוט לא מדווח — שום דבר אחר לא משתנה
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
-        run: python sync_script.py
+          CLEANUP_THREADS: ${{ inputs.cleanup_threads }}
+        run: if [ -n "$CLEANUP_THREADS" ]; then python cleanup_once.py; else python sync_script.py; fi
