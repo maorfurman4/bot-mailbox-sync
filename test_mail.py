@@ -69,9 +69,9 @@ assert m.known_category("info@wolt.com", "קבלת רכישה", []) == "bill"
 assert m.known_category("couriers@mail.wolt.com", "רוצים לטוס למונדיאל 2026?!", []) is None  # שולח קבלות, אבל לא קבלה
 assert m.known_category("noreply@dominos.co.il", "החשבונית שלך מדומינו'ס", []) is None  # לא מוכר → AI
 assert m.known_category("noreply@bookaflight.co.il", "ההזמנה שלך", []) == "orders"
-assert m.known_category("news@shop.com", "מבצע", ["CATEGORY_PROMOTIONS"]) == "junk"  # Gmail כבר מיין
+assert m.known_category("news@shop.com", "מבצע", ["CATEGORY_PROMOTIONS"]) == "ad"  # Gmail כבר מיין
 assert m.known_category("info@max-finance.co.il", "פירוט חיובים חודשי", ["CATEGORY_PROMOTIONS"]) == "bill"  # מוכר גובר
-assert m.known_category("info@max-finance.co.il", "x", ["CATEGORY_PROMOTIONS"]) == "junk"  # 27.12: פרסומת לפח גם משולח מוגן
+assert m.known_category("info@max-finance.co.il", "x", ["CATEGORY_PROMOTIONS"]) == "ad"  # 27.12: פרסומת לפח גם משולח מוגן
 assert m.known_category("news@bank.co.il", "חשבונית", ["CATEGORY_PROMOTIONS"]) is None  # מוגן — שואלים AI
 assert m.known_category("someone@shop.com", "hello", ["CATEGORY_UPDATES"]) is None
 assert m.known_category("aryehlayani426@gmail.com", "(ללא נושא)", []) == "important"  # אנשים פרטיים
@@ -431,7 +431,8 @@ assert m.decide("notifications@github.com", "PR #51", "dev") == "block"
 assert m.decide("teachingbox@afeka.ac.il", "חומר חדש בקורס", "studies") == "junk"
 assert m.decide("teachingbox@afeka.ac.il", "פורסמו ציוני הבחינה", "studies") == "studies"   # השומר גובר
 assert m.decide("lecturer@afeka.ac.il", "חומר לשבוע הבא", "studies") == "studies"         # אדם — ארכיון, לא פח
-assert m.known_category("info@wolt.com", "20% הנחה הערב", ["CATEGORY_PROMOTIONS"]) == "junk"
+assert m.known_category("info@wolt.com", "20% הנחה הערב", ["CATEGORY_PROMOTIONS"]) == "ad"
+assert m.decide("mirsham@afeka.ac.il", "מפגש ללא עלות לבוגרים", "ad") == "junk"  # פרסומת גוברת על הגנה
 assert m.known_category("info@wolt.com", "הקבלה שלך", ["CATEGORY_PROMOTIONS"]) == "bill"
 assert m.decide("ae-item-radar01@newarrival.aliexpress.com", "new for you", "other") == "block"
 assert m.decide("promotion@aliexpress.com", "sale", "other") == "block"

@@ -165,7 +165,7 @@ def known_category(address: str, subject: str, gmail_labels: list):
     # 27.12 (המפרט): כל פרסומת לפח, גם משולח מוכר או מוגן; רק השומר ונושא של קבלה/אבטחה גוברים
     if ("CATEGORY_PROMOTIONS" in gmail_labels and not receipt and not guard(address, subject)
             and not re.search(rules.PROTECT_SUBJECT, subject or "", re.I)):
-        return "junk"
+        return "ad"  # כמו "פרסומת" בנושא: לפח גם משולח מוגן (decide)
     if known and (known != "bill" or receipt):
         return known
     if "CATEGORY_SOCIAL" in gmail_labels and not is_protected(address, subject):
@@ -201,6 +201,8 @@ def decide(address: str, subject: str, category: str, snippet: str = "") -> str:
         return "junk"  # 27.12: Vercel רק פריסה שנכשלה, כניסה חדשה או חשבונית
     if is_afeka_system(address) and category != "bill" and not re.search(rules.AFEKA_KEEP_SUBJECT, subject or ""):
         return "junk"  # 27.12: דיוור מערכת של אפקה (TeachingBox, sms) בלי מילות המפתח — לפח מיד
+    if category == "ad":
+        return "junk"
     category = category if category in CATEGORIES else "other"
     if is_ad(subject):
         category = "junk"
