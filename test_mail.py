@@ -455,6 +455,8 @@ assert not m.can_dedup(mk("a@mod.gov.il", "עדכון"))                    # ה
 assert m.can_dedup(mk("t@notice.aliexpress.com", "חבילה מס' RN0048850866Y: במדינה"))  # משלוח — כן נבדק
 assert not m.can_dedup(mk("info@wolt.com", "הקבלה שלך"))               # קבלה
 assert m.can_dedup(mk("news@shop.com", "Weekly update"))
+assert not m.can_dedup(mk("lecturer@afeka.ac.il", "Re: '[EXTERNAL] - '"))       # מרצה עונה — לא כפילות
+assert not m.can_dedup(mk("x@accountprotection.microsoft.com", "פעילות כניסה לא שגרתית"))  # חריגה אמיתית
 m.SEEN_KEYS.clear()
 assert not m.is_repeat(None, {**mk("news@shop.com", "Weekly update"), "id": "1"}, "<dry>")
 assert m.is_repeat(None, {**mk("news@shop.com", "weekly update"), "id": "2"}, "<dry>")  # באותה ריצה

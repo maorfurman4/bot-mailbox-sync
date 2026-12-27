@@ -578,7 +578,10 @@ def dedup_key(address: str, subject: str, snippet: str = "") -> str:
 def can_dedup(mail: dict) -> bool:
     """לא בודקים: אדם, מה שהשומר מגן עליו (חוץ ממשלוח), קבלה או הזמנה (שתי הזמנות זהות הן שתי רכישות)."""
     g = guard(mail["sender"], mail["subject"], mail["snippet"])
-    return not (is_person(mail["sender"], mail["subject"]) or (g and g[0] != "orders")
+    shipping = bool(g and g[0] == "orders")
+    return not (is_person(mail["sender"], mail["subject"]) or (g and not shipping)
+                or (_matches(mail["sender"], rules.PROTECT) and not shipping)  # אפקה, בנק, אנשים: תשובה דומה היא לא כפילות
+                or re.search(rules.SECURITY_ANOMALY, mail["subject"] or "", re.I)
                 or re.search(rules.RECEIPT_SUBJECT, mail["subject"] or "", re.I) or is_order(mail["sender"], mail["subject"])
                 or _matches(mail["sender"], rules.KNOWN["bill"]))
 
