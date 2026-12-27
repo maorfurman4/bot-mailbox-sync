@@ -473,12 +473,13 @@ assert m.past_deadlines([ev("a", "2027-01-10"), ev("b", "2027-01-11"), {"start":
 # 27.12 — ⏳ מייל ששלחת ואין עליו תשובה 3 עד 30 ימים
 D = 86_400_000
 now = 100 * D
-sent = lambda to, days: {"labelIds": ["SENT"], "internalDate": str(now - days * D),  # noqa: E731
-                         "payload": {"headers": [{"name": "To", "value": to}]}}
+sent = lambda to, days, text="אפשר לבדוק?": {"labelIds": ["SENT"], "internalDate": str(now - days * D), "snippet": text,  # noqa: E731
+                                            "payload": {"headers": [{"name": "To", "value": to}]}}
 assert m.awaiting_reply([sent("dana@example.com", 4)], "me@x.com", now)
 assert not m.awaiting_reply([sent("dana@example.com", 1)], "me@x.com", now)          # עוד לא 3 ימים
 assert not m.awaiting_reply([sent("dana@example.com", 40)], "me@x.com", now)         # יותר מ-30
 assert not m.awaiting_reply([sent("me@x.com", 4)], "me@x.com", now)                  # לעצמך
 assert not m.awaiting_reply([sent("noreply@shop.com", 4)], "me@x.com", now)          # noreply
 assert not m.awaiting_reply([sent("dana@example.com", 5), {"labelIds": ["INBOX"], "internalDate": str(now)}], "me@x.com", now)  # ענו
+assert not m.awaiting_reply([sent("dana@example.com", 4, "Video File IMG_1.mov")], "me@x.com", now)  # קובץ, לא שאלה
 print("deadline + waiting ok")

@@ -246,12 +246,15 @@ def _headers(msg: dict) -> dict:
     return {h["name"]: h["value"] for h in msg.get("payload", {}).get("headers", [])}
 
 def awaiting_reply(msgs: list, me: str, now_ms: int) -> bool:
-    """27.12 (המפרט): ההודעה האחרונה בשרשור היא שלך, לאדם (לא לעצמך, לא noreply), לפני 3 עד 30 ימים."""
+    """27.12 (המפרט): ההודעה האחרונה בשרשור היא שלך, לאדם (לא לעצמך, לא noreply), לפני 3 עד 30 ימים, ושואלת משהו
+    (ASKS — בהרצה היבשה 10 מתוך 13 היו קבצים ששלחת לשותף למעבדה, בלי לחכות לתשובה)."""
     last = msgs[-1]
     if "SENT" not in last.get("labelIds", []):
         return False
     age = now_ms - int(last.get("internalDate") or now_ms)
     if not WAITING_AFTER_DAYS * 86_400_000 <= age <= WAITING_MAX_DAYS * 86_400_000:
+        return False
+    if not ASKS.search(f"{_headers(last).get('Subject', '')} {html.unescape(last.get('snippet', ''))}"):
         return False
     to = [a.lower() for _, a in getaddresses([_headers(last).get("To", "")]) if a]
     return any(a != me and not re.search(rules.NOT_PERSON + "|no.?reply", a.split("@")[0], re.I) for a in to)
@@ -800,7 +803,7 @@ def organize(gmail, calendar):
             threads |= {m["threadId"] for m in fetch(gmail, "", 100, [waiting_id])}
             for thread_id in threads:
                 msgs = gmail.users().threads().get(userId="me", id=thread_id, format="metadata",
-                                                   metadataHeaders=["From", "To"]).execute().get("messages", [])
+                                                   metadataHeaders=["From", "To", "Subject"]).execute().get("messages", [])
                 if not msgs:
                     continue
                 waiting = awaiting_reply(msgs, me, now_ms)
