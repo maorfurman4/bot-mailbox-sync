@@ -17,7 +17,7 @@ import os
 import re
 import sys
 from datetime import datetime, timedelta
-from email.utils import parseaddr
+from email.utils import getaddresses, parseaddr
 from urllib.parse import urlparse
 
 import requests
@@ -49,6 +49,9 @@ MERGE = os.environ.get("MERGE_LABELS", "").strip() == "1"
 TIDY_INBOX = os.environ.get("TIDY_INBOX", "").strip() == "1"
 
 DONE_LABEL = "Mail_Bot_Done"          # כל מייל שהבוט טיפל בו (מוסתרת מרשימת התוויות)
+READ_LABEL = "Mail_Bot_Read"          # 27.12: הבוט סימן כנקרא (לא מאור) — ההרגלים סופרים אותו כ"לא נפתח"
+UNSUB_LABEL = "Mail_Bot_Unsubscribed"  # 27.12: על המייל שבגללו בוטלה ההרשמה (בפח, 30 יום) — לסיכום החודשי
+UNSUB_AFTER = 3                       # 27.12 מאור: ביטול הרשמה רק לשולח פרסומי שנזרק 3 פעמים בחודש
 # התוויות שלך — מתמזגות לתוויות החדשות ונמחקות (באישור מאור, 24/10/2026)
 MERGE_LABELS = ["חיובים[", "split", "הזמנות", "קופוננים קארפור", "רודוס", "הנדסת חשמל", "עוסק פטור", "חשוב", "קופונים"]
 OLD_BOT_LABELS = ["Processed_By_Bot", "Maintenance_Processed"]  # של הגרסה הקודמת — נמחקות
@@ -158,18 +161,48 @@ def known_category(address: str, subject: str, gmail_labels: list):
         known = None  # ממשלה: AI בוחר בין חשוב ל-📄 מסמכים; "כללי" עולה ל"חשוב" ב-decide
     if known == "studies" and re.search(rules.AFEKA_MONEY, subject or "", re.I):
         return "bill"  # קבלה / שכר לימוד מאפקה → רואה החשבון
-    if known and not (known == "bill" and not re.search(rules.RECEIPT_SUBJECT, subject or "", re.I)):
+    receipt = known == "bill" and re.search(rules.RECEIPT_SUBJECT, subject or "", re.I)
+    # 27.12 (המפרט): כל פרסומת לפח, גם משולח מוכר או מוגן; רק השומר ונושא של קבלה/אבטחה גוברים
+    if ("CATEGORY_PROMOTIONS" in gmail_labels and not receipt and not guard(address, subject)
+            and not re.search(rules.PROTECT_SUBJECT, subject or "", re.I)):
+        return "ad"  # כמו "פרסומת" בנושא: לפח גם משולח מוגן (decide)
+    if known and (known != "bill" or receipt):
         return known
-    if {"CATEGORY_PROMOTIONS", "CATEGORY_SOCIAL"} & set(gmail_labels) and not is_protected(address, subject):
+    if "CATEGORY_SOCIAL" in gmail_labels and not is_protected(address, subject):
         return "junk"
     return None
 
-def decide(address: str, subject: str, category: str) -> str:
-    """אבטחה > חסימה > פרסומת > הגנה > קטגוריה; שולח ממשלתי/בריאות תמיד "חשוב"."""
+def guard(address: str, subject: str, snippet: str = ""):
+    """🛡️ 27.12 (המפרט): (קטגוריה, בתיבה?) למייל שלא נזרק לעולם, או None. ציון/מלגה/בחינה מאפקה, כל gov.il,
+    ומשלוח עם מספר מעקב (בתיבה רק כשצריך לאסוף, לשלם או לאשר). חשבון עם תאריך תשלום — handle_bill."""
+    text = f"{subject or ''} {snippet or ''}"
+    if _matches(address, ["afeka.ac.il"]) and re.search(rules.AFEKA_URGENT, subject or ""):
+        return "studies", True
+    if _matches(address, ["gov.il"]):
+        return "important", True
+    if _matches(address, rules.SHIPPING) and re.search(rules.TRACKING_NUMBER, text) or (
+            re.search(rules.TRACKING_NUMBER, subject or "") and re.search(rules.SHIP_STATUS + r"|משלוח|חבילה|shipment|package|tracking|מעקב", text, re.I)):
+        return "orders", bool(re.search(rules.SHIP_ACTION, text, re.I))
+    return None
+
+def decide(address: str, subject: str, category: str, snippet: str = "") -> str:
+    """אבטחה > שומר > חסימה > פרסומת > הגנה > קטגוריה; שולח ממשלתי/בריאות תמיד "חשוב"."""
     if re.search(rules.SECURITY_SUBJECT, subject or "", re.I) or address.split("@")[0] in ("security", "account", "accounts"):
+        if _matches(address, rules.SECURITY_SENDERS) and not re.search(rules.SECURITY_ANOMALY, f"{subject} {snippet}", re.I):
+            return "junk"  # 27.12: התראה שגרתית של Google/Microsoft — לפח
+        if _matches(address, ["vercel.com"]) and not re.search(rules.VERCEL_KEEP, subject or "", re.I):
+            return "junk"
         return "security"
+    if (g := guard(address, subject, snippet)):
+        return g[0]
     if is_blocked(address):
         return "block"
+    if _matches(address, ["vercel.com"]) and not re.search(rules.VERCEL_KEEP + "|" + rules.EXPENSE_SUBJECT, subject or "", re.I):
+        return "junk"  # 27.12: Vercel רק פריסה שנכשלה, כניסה חדשה או חשבונית
+    if is_afeka_system(address) and category != "bill" and not re.search(rules.AFEKA_KEEP_SUBJECT, subject or ""):
+        return "junk"  # 27.12: דיוור מערכת של אפקה (TeachingBox, sms) בלי מילות המפתח — לפח מיד
+    if category == "ad":
+        return "junk"
     category = category if category in CATEGORIES else "other"
     if is_ad(subject):
         category = "junk"
@@ -211,6 +244,23 @@ def waiting_for_reply(mail: dict, now_ms: int) -> bool:
         return False
     return is_person(mail["sender"], mail["subject"]) and bool(ASKS.search(f"{mail['subject']} {mail['snippet']}"))
 
+def _headers(msg: dict) -> dict:
+    return {h["name"]: h["value"] for h in msg.get("payload", {}).get("headers", [])}
+
+def awaiting_reply(msgs: list, me: str, now_ms: int) -> bool:
+    """27.12 (המפרט): ההודעה האחרונה בשרשור היא שלך, לאדם (לא לעצמך, לא noreply), לפני 3 עד 30 ימים, ושואלת משהו
+    (ASKS — בהרצה היבשה 10 מתוך 13 היו קבצים ששלחת לשותף למעבדה, בלי לחכות לתשובה)."""
+    last = msgs[-1]
+    if "SENT" not in last.get("labelIds", []):
+        return False
+    age = now_ms - int(last.get("internalDate") or now_ms)
+    if not WAITING_AFTER_DAYS * 86_400_000 <= age <= WAITING_MAX_DAYS * 86_400_000:
+        return False
+    if not ASKS.search(f"{_headers(last).get('Subject', '')} {html.unescape(last.get('snippet', ''))}"):
+        return False
+    to = [a.lower() for _, a in getaddresses([_headers(last).get("To", "")]) if a]
+    return any(a != me and not re.search(rules.NOT_PERSON + "|no.?reply", a.split("@")[0], re.I) for a in to)
+
 def waiting_item(mail: dict, now_ms: int) -> dict:
     """What Yahli's 07:00 list shows for a mail that waits for Maor's reply."""
     name = parseaddr(mail.get("from", ""))[0].strip() or mail["sender"]
@@ -234,11 +284,27 @@ def share_waiting(items: list):
 def i_replied(thread_labels: list) -> bool:
     return any("SENT" in labels for labels in thread_labels)
 
-def placement(category: str, paid: bool = False, address: str = "") -> tuple:
+def placement(category: str, paid: bool = False, address: str = "", subject: str = "", snippet: str = "") -> tuple:
+    """בתיבה רק מה שמחכה לפעולה: 🎓 רק עם ציון/בחינה וכו', ✈️ רק משלוח לאיסוף/תשלום, 💻 רק פריסה שנכשלה."""
     name, in_inbox, _ = PLACES[category]
-    if (category == "bill" and paid) or (category == "studies" and is_afeka_system(address)):
+    g = guard(address, subject, snippet)
+    if category in ("studies", "orders"):
+        in_inbox = bool(g and g[0] == category and g[1])
+    elif category == "dev":
+        in_inbox = _matches(address, ["vercel.com"]) and bool(re.search(rules.VERCEL_KEEP, subject or "", re.I))
+    if category == "bill" and paid:
         in_inbox = False
     return name, in_inbox
+
+def archive_body(add: list, labels: list, read_id: str) -> dict:
+    """27.12: ארכיון = גם נקרא. מה שעוד לא נקרא מקבל READ_LABEL, כדי שההרגלים לא יספרו את זה כ"נפתח"."""
+    unread = "UNREAD" in labels
+    return {"addLabelIds": add + ([read_id] if unread and not read_id.startswith("<") else []),
+            "removeLabelIds": ["INBOX"] + (["UNREAD"] if unread else [])}
+
+def should_unsubscribe(trashed_before: int, already: bool, has_url: bool) -> bool:
+    """27.12: שולח פרסומי — רק בפעם השלישית בחודש (2 כבר בפח + זה), פעם אחת, ורק בכפתור הרשמי."""
+    return has_url and not already and trashed_before + 1 >= UNSUB_AFTER
 
 def parse_batch(answer: dict, count: int) -> dict:
     out = {}
@@ -442,17 +508,35 @@ def replied(gmail, mail: dict) -> bool:
     thread = gmail.users().threads().get(userId="me", id=mail["thread"], format="minimal").execute()
     return i_replied([m.get("labelIds", []) for m in thread.get("messages", [])])
 
-def junk(gmail, mail: dict, unsubscribed: set, stats: dict):
-    url = None if _matches(mail["sender"], rules.TRASH) else one_click_url(mail["headers"])
+def hidden_label(gmail, name: str) -> str:
+    """תווית פנימית של הבוט, מוסתרת מרשימת התוויות (כמו Mail_Bot_Done)."""
+    label_id(gmail, DONE_LABEL)  # טוען את רשימת התוויות
+    if name not in _LABELS and not DRY_RUN:
+        _LABELS[name] = gmail.users().labels().create(userId="me", body={
+            "name": name, "labelListVisibility": "labelHide", "messageListVisibility": "show"}).execute()["id"]
+    return _LABELS.get(name, f"<{name}>")
+
+def junk(gmail, mail: dict, unsubscribed: set, stats: dict, silent: bool = False):
+    """לפח, ונקרא. silent (כפילות): בלי ביטול הרשמה. ביטול רק בפעם השלישית בחודש מאותו שולח."""
+    url = None if silent or _matches(mail["sender"], rules.TRASH) else one_click_url(mail["headers"])
+    add = []
     if url and mail["sender"] not in unsubscribed:
-        unsubscribed.add(mail["sender"])
-        try:
-            act(f"unsubscribe {mail['sender']}", requests.post, url, data={"List-Unsubscribe": "One-Click"}, timeout=15)
-            stats["unsubscribed"] += 1
-        except Exception as ex:
-            print(public(f"⚠️ unsubscribe failed: {mail['sender']} {ex}"))
+        sender_q = f"in:trash from:{mail['sender']} newer_than:30d"
+        unsub_id = hidden_label(gmail, UNSUB_LABEL)
+        already = not unsub_id.startswith("<") and bool(fetch(gmail, sender_q, 1, [unsub_id]))
+        if should_unsubscribe(len(fetch(gmail, sender_q, UNSUB_AFTER)), already, True):
+            unsubscribed.add(mail["sender"])
+            try:
+                act(f"unsubscribe {mail['sender']}", requests.post, url, data={"List-Unsubscribe": "One-Click"}, timeout=15)
+                stats["unsubscribed"] += 1
+                add = [unsub_id] if not unsub_id.startswith("<") else []
+            except Exception as ex:
+                print(public(f"⚠️ unsubscribe failed: {mail['sender']} {ex}"))
+    if "UNREAD" in mail["labels"] or add:
+        act("mark read", gmail.users().messages().modify(userId="me", id=mail["id"], body={
+            "addLabelIds": add, "removeLabelIds": ["UNREAD"] if "UNREAD" in mail["labels"] else []}).execute)
     act(f"trash: {mail['sender']} | {mail['subject'][:60]}", gmail.users().messages().trash(userId="me", id=mail["id"]).execute)
-    stats["junk"] += 1
+    stats["deduped" if silent else "junk"] += 1
 
 def classify(mails: list) -> dict:
     """שולח מוכר / מיון של Gmail בלי AI; את השאר — קריאת AI אחת לכל 25 מיילים."""
@@ -481,14 +565,64 @@ def classify_ai(unknown: list, result: dict) -> None:
         for i, m in enumerate(chunk):
             result[m["id"]] = answers.get(i, "other")  # בלי תשובה → כללי (לא נמחק)
 
+DEDUP_DAYS = 7
+SEEN_KEYS: dict = {}  # מפתח → מזהה המייל הראשון בריצה
+
+def dedup_key(address: str, subject: str, snippet: str = "") -> str:
+    """27.12: שולח + מספר מעקב + סטטוס, או שולח + נושא מנורמל. סטטוס אחר = מייל חדש."""
+    text = f"{subject or ''} {snippet or ''}"
+    if (t := re.search(rules.TRACKING_NUMBER, subject or "") or re.search(rules.TRACKING_NUMBER, text)):
+        status = re.search(rules.SHIP_STATUS, subject or "", re.I) or re.search(rules.SHIP_STATUS, text, re.I)
+        return f"{address}|{t.group(0)}|{status.group(0).lower() if status else ''}"
+    norm = re.sub(r"^\s*((re|fwd?|הע|השב)\s*:\s*)+", "", (subject or "").lower(), flags=re.I)
+    return f"{address}|{' '.join(norm.split())}"
+
+def can_dedup(mail: dict) -> bool:
+    """לא בודקים: אדם, מה שהשומר מגן עליו (חוץ ממשלוח), קבלה או הזמנה (שתי הזמנות זהות הן שתי רכישות)."""
+    g = guard(mail["sender"], mail["subject"], mail["snippet"])
+    shipping = bool(g and g[0] == "orders" and not g[1])  # משלוח שצריך לאסוף/לשלם — נשאר, גם אם חוזר
+    return not (is_person(mail["sender"], mail["subject"]) or (g and not shipping)
+                or (_matches(mail["sender"], rules.PROTECT) and not shipping)  # אפקה, בנק, אנשים: תשובה דומה היא לא כפילות
+                or re.search(rules.SECURITY_ANOMALY, mail["subject"] or "", re.I)
+                or re.search(rules.RECEIPT_SUBJECT, mail["subject"] or "", re.I) or is_order(mail["sender"], mail["subject"])
+                or _matches(mail["sender"], rules.KNOWN["bill"]))
+
+def is_repeat(gmail, mail: dict, done_id: str) -> bool:
+    """אותו מפתח בריצה הזו, או במייל שכבר טופל ב-7 הימים האחרונים."""
+    key = dedup_key(mail["sender"], mail["subject"], mail["snippet"])
+    if SEEN_KEYS.setdefault(key, mail["id"]) != mail["id"]:
+        return True  # אותו מייל שנבדק פעמיים (חדש ואז בסידור התיבה) הוא לא חזרה
+    if done_id.startswith("<"):
+        return False
+    t = re.search(rules.TRACKING_NUMBER, f"{mail['subject']} {mail['snippet']}")
+    words = re.sub(r'["\\()]', " ", mail["subject"] or "").split()[:8]
+    q = f"from:{mail['sender']} newer_than:{DEDUP_DAYS}d -in:trash " + (f'"{t.group(0)}"' if t else f'subject:({" ".join(words)})')
+    return any(msg["id"] != mail["id"] and dedup_key(**{k: v for k, v in metadata(gmail, msg["id"]).items()
+                                                        if k in ("subject", "snippet")}, address=mail["sender"]) == key
+               for msg in fetch(gmail, q, 5, [done_id]))
+
 def apply_labels(gmail, calendar, mails, stats, unsubscribed, *, move: bool, notify: bool, merging: bool = False):
     """מיון → תווית. move: להזיז לתיבה/ממנה; notify: חשבון לטלגרם ויומן; merging: מיזוג התוויות הישנות."""
     done_id = label_id(gmail, DONE_LABEL)
+    if move and not merging:  # 27.12: שומר → כפילויות (7 ימים) → מיון. כפילות — לפח בשקט, בלי AI
+        fresh = []
+        for mail in mails:
+            try:
+                repeat = can_dedup(mail) and is_repeat(gmail, mail, done_id)
+            except Exception as ex:
+                fail(f"כפילויות: {mail['subject'][:40]}", ex)
+                repeat = False
+            if repeat:
+                print(public(f"🔁 repeat: {mail['sender']} | {mail['subject'][:60]}"))
+                junk(gmail, mail, unsubscribed, stats, silent=True)
+            else:
+                fresh.append(mail)
+        mails = fresh
     categories = classify(mails)
     before = labeled(stats)
     with stage(BOT, "filer", f"מתייק {len(mails)} מיילים") as w:
         for mail in mails:
-            action = decide(mail["sender"], mail["subject"], categories[mail["id"]])
+            action = decide(mail["sender"], mail["subject"], categories[mail["id"]], mail["snippet"])
             if merging:
                 action = merge_action(action, mail["subject"])
             print(public(f"📨 {action:9} ← {categories[mail['id']]!s:9}: {mail['sender']} | {mail['subject'][:60]}"))
@@ -509,10 +643,15 @@ def apply_labels(gmail, calendar, mails, stats, unsubscribed, *, move: bool, not
                     paid = accountant(handle_bill, gmail, calendar, mail)
                 elif notify and is_order(mail["sender"], mail["subject"]):
                     accountant(handle_order, gmail, mail)  # בנוסף למיון הרגיל (נשאר ב-✈️ הזמנות)
-                name, in_inbox = placement(action, paid=paid, address=mail["sender"])
+                name, in_inbox = placement(action, paid=paid, address=mail["sender"], subject=mail["subject"],
+                                           snippet=mail["snippet"])
                 add, remove = inbox_change(in_inbox, mail["labels"], move)
                 body = {"addLabelIds": [label_id(gmail, name, PLACES[action][2]), done_id] + ([add] if add else [])}
-                if remove:
+                if move and not in_inbox:  # 27.12: מה שלא בתיבה — נקרא (גם מה שפילטר ישן העביר ישר לתווית)
+                    archive = archive_body(body["addLabelIds"], mail["labels"], hidden_label(gmail, READ_LABEL))
+                    body = {**archive, "removeLabelIds": [r for r in archive["removeLabelIds"] if r in mail["labels"]]}
+                    stats["marked_read"] += "UNREAD" in mail["labels"]
+                elif remove:
                     body["removeLabelIds"] = [remove]
                 act(f"{name}{' → inbox' if add else ' (archive)' if remove else ''}: {mail['subject'][:50]}",
                     gmail.users().messages().modify(userId="me", id=mail["id"], body=body).execute)
@@ -555,7 +694,7 @@ def learn_habits(gmail, today=None) -> None:
                 full = gmail.users().messages().get(userId="me", id=m["id"], format="metadata", metadataHeaders=["From"]).execute()
                 frm = next((h["value"] for h in full.get("payload", {}).get("headers", []) if h["name"] == "From"), "")
                 mails.append({"sender": sender_of(frm), "labels": full.get("labelIds", [])})
-            state.update(day=today.isoformat(), senders=habits.tally(mails))
+            state.update(day=today.isoformat(), senders=habits.tally(mails, label_id(gmail, DONE_LABEL) and _LABELS.get(READ_LABEL, "")))
         HABITS.clear()
         HABITS.update(state.get("senders", {}))
         if month:
@@ -566,8 +705,12 @@ def learn_habits(gmail, today=None) -> None:
                       for c in PLACES if c != "waiting"}
             waiting = gmail.users().messages().list(userId="me", labelIds=[label_id(gmail, PLACES["waiting"][0])],
                                                     maxResults=1).execute().get("resultSizeEstimate", 0)
+            # shortcut: Gmail empties the trash after 30 days, so early-month unsubscribes can drop out; store them in AURA if that bites
+            unsub_id = hidden_label(gmail, UNSUB_LABEL)
+            unsub = [] if unsub_id.startswith("<") else sorted({sender_of(metadata(gmail, m["id"])["from"])
+                                                              for m in fetch(gmail, f"in:trash {span}", 50, [unsub_id])})
             act("monthly mail summary → telegram", telegram, TELEGRAM_TOKEN, CHAT_ID,
-                habits.month_text(first, counts, HABITS, waiting))
+                habits.month_text(first, counts, HABITS, waiting, unsub))
             state["month_sent"] = today.strftime("%Y-%m")
         if (scan or month) and not DRY_RUN:
             habits.save(url, key, state)
@@ -576,7 +719,7 @@ def learn_habits(gmail, today=None) -> None:
         fail("הרגלי מייל / סיכום חודשי", ex)
 
 def organize(gmail, calendar):
-    stats = {k: 0 for k in ("junk", "unsubscribed", "expired", "archived", *PLACES)}  # כולל "waiting"
+    stats = {k: 0 for k in ("junk", "unsubscribed", "expired", "archived", "deduped", "marked_read", "expired_inbox", *PLACES)}  # כולל "waiting"
     unsubscribed = set()
     if MERGE:
         merge_old_labels(gmail, calendar, stats, unsubscribed)
@@ -602,7 +745,7 @@ def organize(gmail, calendar):
     if not ORGANIZE_ALL:
         try:
             with stage(BOT, "important", f"בודק {len(IMPORTANT)} מועמדים למייל חשוב") as w:
-                stats["important_sent"] = send_important(gmail, IMPORTANT)
+                stats["important_sent"] = send_important(gmail, IMPORTANT, calendar)
                 w.done(f"{stats['important_sent']} מיילים חשובים סומנו", flagged=stats["important_sent"])
         except Exception as ex:
             fail("מיילים חשובים → יהלי", ex)
@@ -625,31 +768,59 @@ def organize(gmail, calendar):
                 mail = metadata(gmail, msg["id"])
                 if is_expired(category, mail["subject"], mail["sender"]) and not (
                         category == "studies" and replied(gmail, mail)):
-                    act(f"expired → trash: {mail['subject'][:50]}",
-                        gmail.users().messages().trash(userId="me", id=mail["id"]).execute)
+                    if (g := guard(mail["sender"], mail["subject"], mail["snippet"])):  # 27.12: השומר — ארכיון, לא פח
+                        act(f"expired, guarded → archive: {mail['subject'][:50]}", gmail.users().messages().modify(
+                            userId="me", id=mail["id"], body=archive_body(
+                                [label_id(gmail, PLACES[g[0]][0], PLACES[g[0]][2])], mail["labels"],
+                                hidden_label(gmail, READ_LABEL))).execute)
+                        stats["archived"] += 1
+                        continue
+                    junk(gmail, mail, set(), stats, silent=True)
+                    stats["deduped"] -= 1
                     stats["expired"] += 1
 
-        # 4) ⏳ ממתין לתשובה — מייל חשוב מאדם ששואל משהו, בתיבה 3 עד 30 ימים, ועוד לא ענית בשיחה.
-        #    גם מה שכבר מסומן נבדק שוב (כולל מה שיצא מהתיבה), כדי שהתווית תרד ממה שכבר לא מחכה.
+        # 3ב) 27.12: דדליין + יום עבר → ארכיון. 📬 שענית עליו (טופל) → ארכיון
+        try:
+            expire_inbox(gmail, calendar, stats)
+        except Exception as ex:
+            fail("תפוגת דדליין", ex)
         important_id, waiting_id = label_id(gmail, PLACES["important"][0]), label_id(gmail, *PLACES["waiting"][::2])
+        now_ms = int(datetime.now().timestamp() * 1000)
         if not important_id.startswith("<"):
-            now_ms, seen, waiting_list = int(datetime.now().timestamp() * 1000), set(), []
-            candidates = fetch(gmail, f"in:inbox older_than:{WAITING_AFTER_DAYS}d", 200, [important_id])
-            candidates += fetch(gmail, "", 100, [waiting_id]) if not waiting_id.startswith("<") else []
-            for msg in candidates:
-                if msg["id"] in seen:
-                    continue
-                seen.add(msg["id"])
+            waiting_list = []
+            for msg in fetch(gmail, "in:inbox", 200, [important_id]):
                 mail = metadata(gmail, msg["id"])
-                waiting = waiting_for_reply(mail, now_ms) and not replied(gmail, mail)
-                if waiting != (waiting_id in mail["labels"]):  # להוסיף, או להוריד אחרי שענית
-                    act(f"{'⏳ waiting' if waiting else '✔️ replied'}: {mail['subject'][:50]}",
-                        gmail.users().messages().modify(userId="me", id=mail["id"], body={
-                            "addLabelIds" if waiting else "removeLabelIds": [waiting_id]}).execute)
-                    stats["waiting"] += waiting
-                if waiting:
-                    waiting_list.append(waiting_item(mail, now_ms))
+                if waiting_id in mail["labels"]:
+                    continue
+                if replied(gmail, mail):
+                    act(f"handled → archive: {mail['subject'][:50]}", gmail.users().messages().modify(
+                        userId="me", id=mail["id"], body=archive_body([], mail["labels"], hidden_label(gmail, READ_LABEL))).execute)
+                    stats["archived"] += 1
+                elif now_ms - mail.get("date_ms", now_ms) > WAITING_AFTER_DAYS * 86_400_000 and waiting_for_reply(mail, now_ms):
+                    waiting_list.append(waiting_item(mail, now_ms))  # הרשימה של יהלי ב-07:00 (בלי תווית)
             share_waiting(waiting_list)
+
+        # 4) ⏳ ממתין לתשובה (27.12, המפרט): מייל ששלחת לאדם, בלי תשובה 3 עד 30 ימים → ⏳ ובתיבה; תשובה → התווית יורדת
+        if not waiting_id.startswith("<"):
+            me = gmail.users().getProfile(userId="me").execute().get("emailAddress", "").lower()
+            threads = {m["threadId"] for m in fetch(gmail, f"in:sent older_than:{WAITING_AFTER_DAYS}d newer_than:{WAITING_MAX_DAYS}d", 100)}
+            threads |= {m["threadId"] for m in fetch(gmail, "", 100, [waiting_id])}
+            for thread_id in threads:
+                msgs = gmail.users().threads().get(userId="me", id=thread_id, format="metadata",
+                                                   metadataHeaders=["From", "To", "Subject"]).execute().get("messages", [])
+                if not msgs:
+                    continue
+                waiting = awaiting_reply(msgs, me, now_ms)
+                last, labelled = msgs[-1], any(waiting_id in m.get("labelIds", []) for m in msgs)
+                if waiting and not labelled:
+                    act("⏳ waiting for their reply", gmail.users().messages().modify(userId="me", id=last["id"], body={
+                        "addLabelIds": [waiting_id, "INBOX"]}).execute)
+                    stats["waiting"] += 1
+                elif labelled and not waiting:
+                    for m in msgs:
+                        if waiting_id in m.get("labelIds", []):
+                            act("✔️ replied / too old: ⏳ off", gmail.users().messages().modify(
+                                userId="me", id=m["id"], body={"removeLabelIds": [waiting_id]}).execute)
 
         # 5) 📦 טופל ונשאר בתיבה יותר מ-14 יום → ארכיון; התווית נשארת. לא ⏳ ממתין לתשובה ולא מסומן בכוכב
         done_id = label_id(gmail, DONE_LABEL)
@@ -659,7 +830,7 @@ def organize(gmail, calendar):
                 if waiting_id in mail["labels"]:
                     continue
                 act(f"stale → archive: {mail['subject'][:50]}", gmail.users().messages().modify(
-                    userId="me", id=mail["id"], body={"removeLabelIds": ["INBOX"]}).execute)
+                    userId="me", id=mail["id"], body=archive_body([], mail["labels"], hidden_label(gmail, READ_LABEL))).execute)
                 stats["archived"] += 1
         w.done(f"{labeled(stats)} מיילים תויקו, {stats['expired']} שפג תוקפם נזרקו, {stats['archived']} ישנים לארכיון",
                labeled=labeled(stats), trashed=stats["expired"], archived=stats["archived"])
@@ -776,17 +947,58 @@ def handle_bill(gmail, calendar, mail: dict) -> bool:
         ils = round(found[0] * rules.USD_TO_ILS, 2) if found[1] == "$" else found[0]
         to_finance(vendor_label(mail["sender"], str(merchant)), ils, issued or mail_date(full), False, mail["id"])
     if not is_paid and due:  # חשבון פתוח → יומן ביום האחרון לתשלום (דבי מציג אותו בתדריך)
-        exists = calendar.events().list(calendarId="primary", privateExtendedProperty=f"mailbot={mail['id']}").execute()
-        if not exists.get("items"):
-            end = (datetime.fromisoformat(due) + timedelta(days=1)).strftime("%Y-%m-%d")
-            act(f"calendar bill {due}", calendar.events().insert(calendarId="primary", body={
-                "summary": f"💳 לשלם {merchant}" + (f" — {amount} {currency}" if amount_in_text(amount, amount) else ""),
-                "description": gmail_link(mail["id"]),
-                "start": {"date": due}, "end": {"date": end},
-                "extendedProperties": {"private": {"mailbot": mail["id"]}},
-            }).execute)
-            SENT["calendar"] += 1
+        deadline_event(calendar, mail["id"], f"💳 לשלם {merchant}" + (
+            f" — {amount} {currency}" if amount_in_text(amount, amount) else ""), due)
+    if is_paid:  # 27.12: קבלה מאותו שולח → החשבון הפתוח שלו יוצא מהתיבה
+        close_open_bills(gmail, mail)
     return is_paid
+
+DEADLINE_REMINDERS = [{"method": "popup", "minutes": 2 * 1440}, {"method": "popup", "minutes": 1440}]  # 27.12: יומיים ויום לפני
+
+def deadline_body(mail_id: str, title: str, day: str) -> dict:
+    end = (datetime.fromisoformat(day) + timedelta(days=1)).strftime("%Y-%m-%d")
+    return {"summary": title, "description": gmail_link(mail_id), "start": {"date": day}, "end": {"date": end},
+            "reminders": {"useDefault": False, "overrides": DEADLINE_REMINDERS},
+            "extendedProperties": {"private": {"mailbot": mail_id}}}
+
+def deadline_event(calendar, mail_id: str, title: str, day: str) -> None:
+    """אירוע יום שלם בדדליין, עם תזכורת יומיים ויום לפני. expire_inbox מוציא את המייל מהתיבה יום אחרי."""
+    exists = calendar.events().list(calendarId="primary", privateExtendedProperty=f"mailbot={mail_id}").execute()
+    if not exists.get("items"):
+        act(f"calendar deadline {day}", calendar.events().insert(calendarId="primary", body=deadline_body(mail_id, title, day)).execute)
+        SENT["calendar"] += 1
+
+def close_open_bills(gmail, mail: dict) -> None:
+    bill_id = label_id(gmail, PLACES["bill"][0])
+    if bill_id.startswith("<"):
+        return
+    for msg in fetch(gmail, f"in:inbox from:{mail['sender']} newer_than:90d", 10, [bill_id]):
+        if msg["id"] != mail["id"]:
+            old = metadata(gmail, msg["id"])
+            act(f"paid → archive: {old['subject'][:50]}", gmail.users().messages().modify(
+                userId="me", id=msg["id"], body=archive_body([], old["labels"], hidden_label(gmail, READ_LABEL))).execute)
+
+def past_deadlines(events: list, today) -> list:
+    """מזהי מייל של אירועי דדליין שעבר לפני יותר מיום (דדליין 10 → יוצא מהתיבה ב-12)."""
+    return [e["extendedProperties"]["private"]["mailbot"] for e in events
+            if e.get("extendedProperties", {}).get("private", {}).get("mailbot")
+            and (e.get("start", {}).get("date") or "9999") < (today - timedelta(days=1)).isoformat()]
+
+def expire_inbox(gmail, calendar, stats) -> None:
+    """27.12: דדליין + יום עבר → המייל יוצא מהתיבה עם התווית שלו."""
+    today = datetime.now().date()
+    events = calendar.events().list(calendarId="primary", singleEvents=True, maxResults=250,
+                                    timeMin=f"{today - timedelta(days=30)}T00:00:00Z",
+                                    timeMax=f"{today - timedelta(days=1)}T00:00:00Z").execute().get("items", [])
+    for mail_id in past_deadlines(events, today):
+        try:
+            mail = metadata(gmail, mail_id)
+        except Exception:
+            continue  # המייל נמחק
+        if "INBOX" in mail["labels"]:
+            act(f"deadline passed → archive: {mail['subject'][:50]}", gmail.users().messages().modify(
+                userId="me", id=mail_id, body=archive_body([], mail["labels"], hidden_label(gmail, READ_LABEL))).execute)
+            stats["expired_inbox"] += 1
 
 def send_receipt(gmail, mail, full, bill, is_paid, merchant, amount, currency, due, pay_link) -> None:
     """→ בוט הקבלות: הכרטיס וה-PDF (קבלה; חשבון פתוח רק כשאין בוט כספים)."""
@@ -936,7 +1148,7 @@ def handle_order(gmail, mail: dict) -> bool:
     to_finance(f"{shop_name(mail['from'], mail['sender'])} · הזמנה אונליין", ils, mail_date(full), False, mail["id"])
     return True
 
-def send_important(gmail, mails: list) -> int:
+def send_important(gmail, mails: list, calendar=None) -> int:
     """📣 → יהלי (שם הכפתורים). קפדני: אישי + AI אומר שצריך לעשות משהו; 👍 שולח — תמיד; 👎 / 🚫 — לעולם לא.
     עד 3 ביום (לפי התווית); השאר — הודעה אחת מקובצת. בלוג — רק מספרים."""
     if not mails:
@@ -983,6 +1195,11 @@ def send_important(gmail, mails: list) -> int:
     for item in single + rest:
         act("label → sent to yahli", gmail.users().messages().modify(
             userId="me", id=item["id"], body={"addLabelIds": [sent_label]}).execute)
+        if calendar is not None and item.get("deadline"):  # 27.12: תזכורת לפני דדליין (מס, הגשה) ויציאה מהתיבה אחריו
+            try:
+                deadline_event(calendar, item["id"], f"⏰ {item['summary'][:80]}", item["deadline"])
+            except Exception as ex:
+                fail("דדליין ליומן", ex)
     print(f"📣 important: {len(single)} sent, {len(rest)} combined, {len(moves)} date moves, of {len(mails)} candidates")
     return len(single) + len(rest)
 

@@ -11,10 +11,12 @@ BLOCK = [
     "facebookmail.com",
     "mail.instagram.com",
     "info.trenitalia.it",
+    "newarrival.aliexpress.com",  # 27.12 מפרט: "מוצרים חדשים" של עלי אקספרס
+    "promotion@aliexpress.com",
 ]
 
 # 🗑️ לפח בלי ביטול הרשמה (6.12, מאור: התראות monday כבר ביהלי וב-monday — המייל רק כפילות). גם הישנות שבתיבה
-TRASH = ["notifications@monday.com"]
+TRASH = ["notifications@monday.com", "github.com"]  # 27.12: ההתראות במייל כבויות בגיטהאב
 
 # 🔐 התראות אבטחה עוברות גם שולח חסום (למשל security@mail.instagram.com)
 SECURITY_SUBJECT = r"security|sign.?in|password|verif|login|new device|אבטח|סיסמ|אימות|התחברות|מכשיר חדש"
@@ -43,8 +45,8 @@ PROTECT = [
     "afeka.ac.il", "gov.il", "maccabi4u.org.il", "che.org.il",
     "max-finance.co.il", "isracard.co.il", "cal-online.co.il", "leumi.co.il", "bankhapoalim.co.il",
     "discountbank.co.il", "mizrahi-tefahot.co.il",
-    "meiavivim.co.il", "milgam.co.il", "amisragas.co.il", "10bis.co.il", "wolt.com",
-    "github.com", "vercel.com", "openai.com", "anthropic.com", "google.com",
+    "meiavivim.co.il", "milgam.co.il", "amisragas.co.il",
+    "openai.com", "anthropic.com",  # 27.12: Wolt, 10bis, Google, GitHub, Vercel כבר לא מוגנים מפרסומת/זבל (המפרט)
     "gmail.com",                 # אנשים פרטיים
 ]
 PROTECT_SUBJECT = (
@@ -61,14 +63,14 @@ KNOWN = {
     "studies": ["afeka.ac.il"],
     "bill": ["meiavivim.co.il", "milgam.co.il", "amisragas.co.il", "max-finance.co.il", "10bis.co.il",
              "wolt.com", "googleplay-noreply@google.com", "invoice@mail.anthropic.com",
-             "payme.io", "splitwise.com", "pango.co.il", "printernet.co.il"],
+             "payme.io", "splitwise.com", "paypal.com", "pango.co.il", "printernet.co.il"],
     "dev": ["github.com", "vercel.com", "replit.com", "supabase.com", "supabase.io", "render.com"],
     "orders": ["bookaflight.co.il", "israir.co.il", "elal-airlines.com", "elal.co.il", "gett.com",
                "autotel.co.il", "planetcinema.co.il"],
 }
 
 # 🏛️ שולח "חשוב" שה-AI מחליט עליו: חשוב או 📄 מסמכים (רק עדכון). "כללי" עדיין עולה ל"חשוב"
-ASK_AI = ["gov.il"]
+ASK_AI = []  # 27.12: gov.il תמיד 📬 ובתיבה (השומר), בלי AI
 # 🔔 התראת שירות לפח אחרי יומיים גם כשהשולח מוגן — רק שירותים, לא בנק / ממשלה / אנשים
 SERVICES = ["github.com", "vercel.com", "openai.com", "anthropic.com", "google.com", "10bis.co.il", "wolt.com"]
 
@@ -108,3 +110,22 @@ ORDER_SUBJECT = (r"\bordered\b|order confirm|order received|your order|thanks fo
 NOT_ORDER_SUBJECT = (r"ship|deliver|arriv|dispatch|on the way|out for|cancel|refund|return|review|rate |feedback|"
                      r"flight|booking|hotel|reservation|נשלח|נמסר|בדרך|משלוח|בוטל|ביטול|החזר|דרג|חוות דעת|טיסה|מלון|כרטיס")
 ORDER_NUMBER = r"(?:order\s*(?:#|number|no\.?)|הזמנה\s*(?:מס['׳]?|#|מספר))\s*:?\s*([A-Z0-9][A-Z0-9-]{4,})"
+
+# 🛡️ השומר (27.12, המפרט): לא נזרקים לעולם, נבדק לפני כל כלל אחר
+AFEKA_URGENT = r"ציון|ציונים|מלגה|הצטיינות|בחינה|בחינות|מועד ב|ערעור"
+SHIPPING = ["postil.co.il", "postil.com", "israelpost.co.il", "bar-ltd.co.il", "shipment-tracking@amazon.com",
+            "transaction@notice.aliexpress.com", "cainiao.com"]
+# מספר מעקב: RS0018793613Q, GH001495107, PH8004499707, GWD005221746 (אותיות גדולות בלבד; מספר הזמנה של עלי הוא ספרות בלבד)
+TRACKING_NUMBER = r"(?<![A-Za-z0-9])[A-Z]{2,3}\d{8,14}[A-Z]{0,2}(?![A-Za-z0-9])"
+# משלוח שדורש פעולה (איסוף, תשלום, מכס, אישור) — נשאר בתיבה
+SHIP_ACTION = (r"איסוף|לאסוף|לתשלום|לשלם|תשלום|עלויות|מכס|נדרש|אישור|"
+               r"pickup|pick up|collect|customs|payment|action required")
+SHIP_STATUS = (r"נאספ\w*|נשלח\w*|בדרך|הגיע\w*|במדינה|נמסר\w*|לאיסוף|ממתינ\w*|"
+               r"shipped|in transit|arrived|out for delivery|delivered|ready for pickup")
+
+# 🔐 התראות אבטחה של Google/Microsoft → לפח, חוץ מחריגה אמיתית (לפי הנושא, בלי AI)
+SECURITY_SENDERS = ["google.com", "microsoft.com", "microsoftonline.com"]
+SECURITY_ANOMALY = (r"suspicious|unusual|blocked|critical|someone (?:has|tried|may)|"
+                    r"ניסיון|חשוד|חשודה|חריג|חריגה|נחסם|נחסמה|לא שגרתי\w*|לא מוכר\w*|unrecognized")
+# 💻 Vercel → לפח, חוץ מפריסה שנכשלה או כניסה חדשה
+VERCEL_KEEP = r"fail|error|new login|sign.?in from|new sign.?in"

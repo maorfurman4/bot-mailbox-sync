@@ -9,13 +9,13 @@ import requests
 SCAN_DAYS, SCAN_LIMIT = 30, 300
 MIN_MAILS = 4  # פחות מזה — אין מספיק כדי ללמוד
 
-def tally(mails: list) -> dict:
-    """[{sender, labels}] → {sender: {"n", "read"}}. נפתח = אין UNREAD."""
+def tally(mails: list, bot_read: str = "") -> dict:
+    """[{sender, labels}] → {sender: {"n", "read"}}. נפתח = אין UNREAD, ולא הבוט סימן נקרא (bot_read, 27.12)."""
     out = {}
     for m in mails:
         s = out.setdefault(m["sender"], {"n": 0, "read": 0})
         s["n"] += 1
-        s["read"] += "UNREAD" not in m["labels"]
+        s["read"] += "UNREAD" not in m["labels"] and not (bot_read and bot_read in m["labels"])
     return out
 
 def habit(senders: dict, sender: str) -> str:
@@ -32,7 +32,7 @@ def habit(senders: dict, sender: str) -> str:
 def ignored(senders: dict) -> list:
     return sorted((x for x, s in senders.items() if s["n"] >= MIN_MAILS and s["read"] == 0), key=lambda x: -senders[x]["n"])
 
-def month_text(month: date, counts: dict, senders: dict, waiting: int) -> str:
+def month_text(month: date, counts: dict, senders: dict, waiting: int, unsubscribed: list = ()) -> str:
     """counts: {"📬 חשוב": 12, ...} מתוויות Gmail של החודש שעבר."""
     from html import escape
     names = ["ינואר", "פברואר", "מרץ", "אפריל", "מאי", "יוני", "יולי", "אוגוסט", "ספטמבר", "אוקטובר", "נובמבר", "דצמבר"]
@@ -44,6 +44,8 @@ def month_text(month: date, counts: dict, senders: dict, waiting: int) -> str:
         lines.append("‏<b>שלחו הכי הרבה:</b> " + " · ".join(f"{escape(x)} ({n})" for x, n in top))
     if waiting:
         lines.append(f"‏⏳ מחכים לתשובה שלך: {waiting}")
+    if unsubscribed:  # 27.12: שולח פרסומי שנזרק 3 פעמים בחודש
+        lines.append(f"‏🚫 <b>ביטלתי הרשמה ({len(unsubscribed)}):</b> " + " · ".join(escape(x) for x in unsubscribed[:10]))
     skip = ignored(senders)[:5]
     if skip:
         lines.append("‏<b>לא פתחת אף מייל מהם:</b> " + " · ".join(escape(x) for x in skip))
