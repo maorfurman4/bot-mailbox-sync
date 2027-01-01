@@ -183,7 +183,7 @@ def guard(address: str, subject: str, snippet: str = ""):
     if re.search(rules.MONEY_VALUE, subject or "", re.I) and not is_blocked(address):
         return "coupon", False  # 1.1.27: קרדיט / גיפט קארד — לא לפח
     if _matches(address, ["aliexpress.com"]) and re.search(rules.ORDER_CLOSING, text, re.I):
-        return "important", True  # 1.1.27: חלון המחלוקת האחרון — עד שמאור מאשר שהכול הגיע
+        return "important", False  # 1.1.27: חלון המחלוקת — 📬 בארכיון, לא בתיבה
     if _matches(address, rules.SHIPPING) and re.search(rules.TRACKING_NUMBER, text) or (
             re.search(rules.TRACKING_NUMBER, subject or "") and re.search(rules.SHIP_STATUS + r"|משלוח|חבילה|shipment|package|tracking|מעקב", text, re.I)):
         return "orders", bool(re.search(rules.SHIP_ACTION, text, re.I))
@@ -306,6 +306,8 @@ def placement(category: str, paid: bool = False, address: str = "", subject: str
     g = guard(address, subject, snippet)
     if category in ("studies", "orders"):
         in_inbox = bool(g and g[0] == category and g[1])
+    elif g and g[0] == category:
+        in_inbox = g[1]  # 1.1.27: השומר קובע גם ל"חשוב" (חלון מחלוקת → ארכיון)
     elif category == "dev":
         in_inbox = _matches(address, ["vercel.com"]) and bool(re.search(rules.VERCEL_KEEP, subject or "", re.I))
     if category == "bill" and paid:
@@ -532,8 +534,25 @@ def hidden_label(gmail, name: str) -> str:
             "name": name, "labelListVisibility": "labelHide", "messageListVisibility": "show"}).execute()["id"]
     return _LABELS.get(name, f"<{name}>")
 
-def junk(gmail, mail: dict, unsubscribed: set, stats: dict, silent: bool = False):
-    """לפח, ונקרא. silent (כפילות): בלי ביטול הרשמה. ביטול רק בפעם השלישית בחודש מאותו שולח."""
+def never_trash(mail: dict):
+    """1.1.27: רשת ביטחון לפני כל זריקה: מה שהשומר מגן עליו, או מייל של חברת משלוחים עם איסוף, מכס או בעיה.
+    מחזיר את הקטגוריה לארכיון, או None. (3 עדכונים של משלוח אחד נזרקו ב-12.2026 ולא ידוע מי זרק — לכן גם כפילויות.)"""
+    g = guard(mail["sender"], mail["subject"], mail["snippet"])
+    if g:
+        return g[0]
+    if _matches(mail["sender"], rules.SHIPPING) and re.search(rules.SHIP_ACTION, f"{mail['subject']} {mail['snippet']}", re.I):
+        return "orders"
+    return None
+
+def junk(gmail, mail: dict, unsubscribed: set, stats: dict, silent: bool = False, reason: str = "rule"):
+    """לפח, ונקרא. silent (כפילות): בלי ביטול הרשמה. ביטול רק בפעם השלישית בחודש מאותו שולח.
+    reason נרשם בלוג, כדי לדעת מי זרק ולמה. מה ש-never_trash מגן עליו — לארכיון עם התווית שלו."""
+    if (keep := never_trash(mail)):
+        act(f"kept, not trashed ({reason}) → archive {PLACES[keep][0]}: {mail['sender']} | {mail['subject'][:60]}",
+            gmail.users().messages().modify(userId="me", id=mail["id"], body=archive_body(
+                [label_id(gmail, PLACES[keep][0], PLACES[keep][2])], mail["labels"], hidden_label(gmail, READ_LABEL))).execute)
+        stats["archived"] += 1
+        return False
     url = None if silent or _matches(mail["sender"], rules.TRASH) else one_click_url(mail["headers"])
     add = []
     if url and mail["sender"] not in unsubscribed:
@@ -551,8 +570,9 @@ def junk(gmail, mail: dict, unsubscribed: set, stats: dict, silent: bool = False
     if "UNREAD" in mail["labels"] or add:
         act("mark read", gmail.users().messages().modify(userId="me", id=mail["id"], body={
             "addLabelIds": add, "removeLabelIds": ["UNREAD"] if "UNREAD" in mail["labels"] else []}).execute)
-    act(f"trash: {mail['sender']} | {mail['subject'][:60]}", gmail.users().messages().trash(userId="me", id=mail["id"]).execute)
+    act(f"trash ({reason}): {mail['sender']} | {mail['subject'][:60]}", gmail.users().messages().trash(userId="me", id=mail["id"]).execute)
     stats["deduped" if silent else "junk"] += 1
+    return True
 
 def classify(mails: list) -> dict:
     """שולח מוכר / מיון של Gmail בלי AI; את השאר — קריאת AI אחת לכל 25 מיילים."""
@@ -630,7 +650,7 @@ def apply_labels(gmail, calendar, mails, stats, unsubscribed, *, move: bool, not
                 repeat = False
             if repeat:
                 print(public(f"🔁 repeat: {mail['sender']} | {mail['subject'][:60]}"))
-                junk(gmail, mail, unsubscribed, stats, silent=True)
+                junk(gmail, mail, unsubscribed, stats, silent=True, reason="repeat")
             else:
                 fresh.append(mail)
         mails = fresh
@@ -645,7 +665,7 @@ def apply_labels(gmail, calendar, mails, stats, unsubscribed, *, move: bool, not
             print(public(f"📨 {action:9} ← {categories[mail['id']]!s:9}: {mail['sender']} | {mail['subject'][:60]}"))
             try:
                 if action in ("junk", "block"):
-                    junk(gmail, mail, unsubscribed, stats)
+                    junk(gmail, mail, unsubscribed, stats, reason=f"{action} ← {categories[mail['id']]}")
                     continue
                 paid = True
                 if notify and (vendor := business_vendor(mail["sender"], mail["subject"])):
@@ -749,7 +769,7 @@ def organize(gmail, calendar):
             mail = metadata(gmail, msg["id"])
             # החיפוש של Gmail רחב יותר מהכלל, והתראות אבטחה עוברות חסימה — לכן decide
             if decide(mail["sender"], mail["subject"], "junk") == "block":
-                junk(gmail, mail, unsubscribed, stats)
+                junk(gmail, mail, unsubscribed, stats, reason="blocked sender")
         w.done(f"{stats['junk'] - before} מיילים משולחים חסומים נזרקו", blocked=stats["junk"] - before)
 
     # 2) מיילים חדשים בכל ה-Gmail — גם מה שפילטרים ישנים העבירו ישר לתוויות ועקף את התיבה.
@@ -792,9 +812,9 @@ def organize(gmail, calendar):
                                 hidden_label(gmail, READ_LABEL))).execute)
                         stats["archived"] += 1
                         continue
-                    junk(gmail, mail, set(), stats, silent=True)
-                    stats["deduped"] -= 1
-                    stats["expired"] += 1
+                    if junk(gmail, mail, set(), stats, silent=True, reason=f"expired {category}"):
+                        stats["deduped"] -= 1
+                        stats["expired"] += 1
 
         # 3ב) 27.12: דדליין + יום עבר → ארכיון. 📬 שענית עליו (טופל) → ארכיון
         try:

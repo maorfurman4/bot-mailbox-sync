@@ -119,7 +119,8 @@ SHIPPING = ["postil.co.il", "postil.com", "israelpost.co.il", "bar-ltd.co.il", "
 TRACKING_NUMBER = r"(?<![A-Za-z0-9])[A-Z]{2,3}\d{8,14}[A-Z]{0,2}(?![A-Za-z0-9])"
 # משלוח שדורש פעולה (איסוף, תשלום, מכס, אישור) — נשאר בתיבה
 SHIP_ACTION = (r"איסוף|לאסוף|לתשלום|לשלם|תשלום|עלויות|מכס|נדרש|אישור|"
-               r"pickup|pick up|collect|customs|payment|action required")
+               r"pickup|pick up|collect|customs|payment|action required|"
+               r"בעיה|עיכוב|עוכב|הוחזר|החזרה לשולח|נכשל|failed|delay|exception|returned")  # 1.1.27: גם בעיה במשלוח
 SHIP_STATUS = (r"נאספ\w*|נשלח\w*|בדרך|הגיע\w*|במדינה|נמסר\w*|לאיסוף|ממתינ\w*|"
                r"shipped|in transit|arrived|out for delivery|delivered|ready for pickup")
 
@@ -133,7 +134,7 @@ VERCEL_KEEP = r"fail|error|new login|sign.?in from|new sign.?in"
 # 💰 1.1.27: ערך כספי או דדליין (קרדיט, זיכוי, גיפט קארד) — לא נזרק לעולם; 🎟️ קופונים בארכיון. בלי "קופון":
 # כל פרסומת של AliExpress מציעה קופון
 MONEY_VALUE = r"\$\d+\S* (?:in )?(?:\w+ )?credit|credit expires|קרדיט|זיכוי|gift ?card|גיפט ?קארד|redeem"  # לא refund / credit card: קבלה נשארת 🧾
-# 📬 1.1.27: "ההזמנה תסומן כהושלמה" — החלון האחרון לפתוח מחלוקת על חבילה שלא הגיעה; בתיבה עד שמאור מאשר
+# 📬 1.1.27: "ההזמנה תסומן כהושלמה" — החלון האחרון לפתוח מחלוקת; 📬 בארכיון (10 בבת אחת הציפו את התיבה)
 ORDER_CLOSING = r"בהמתנה לאישור|תסומן בקרוב כהזמנה שהושלמה|will be marked as completed|confirm (?:receipt|delivery)"
 # 🗑️ 1.1.27: בקשת ביקורת על הזמנה — לפח
 REVIEW_REQUEST = r"איך הלך|כתבו ביקורת|לכתוב ביקורת|write a review|leave a review|rate your"
