@@ -75,7 +75,7 @@ ASK_AI = []  # 27.12: gov.il תמיד 📬 ובתיבה (השומר), בלי AI
 SERVICES = ["github.com", "vercel.com", "openai.com", "anthropic.com", "google.com", "10bis.co.il", "wolt.com"]
 
 # 🧾 משלמים מראש / בחיוב אוטומטי: "חשבונית" מהם היא קבלה, לא חשבון לתשלום (6.12: דומינו'ס ופנגו נשארו "פתוחים")
-AUTO_PAID = ["dominos.co.il", "pango.co.il", "wolt.com", "10bis.co.il", "gett.com", "autotel.co.il"]  # לא iCount: גם "חשבונית עסקה" לתשלום יוצאת משם
+AUTO_PAID = ["dominos.co.il", "pango.co.il", "moovit-pango.co.il", "wolt.com", "10bis.co.il", "gett.com", "autotel.co.il"]  # לא iCount: גם "חשבונית עסקה" לתשלום יוצאת משם
 
 # 💳 קישור תשלום מוצג רק אם הוא באתר של השולח עצמו או של סולק מוכר
 PAYMENT_PROCESSORS = ["tranzila.com", "cardcom.solutions", "meshulam.co.il", "payplus.co.il",
@@ -112,14 +112,15 @@ NOT_ORDER_SUBJECT = (r"ship|deliver|arriv|dispatch|on the way|out for|cancel|ref
 ORDER_NUMBER = r"(?:order\s*(?:#|number|no\.?)|הזמנה\s*(?:מס['׳]?|#|מספר))\s*:?\s*([A-Z0-9][A-Z0-9-]{4,})"
 
 # 🛡️ השומר (27.12, המפרט): לא נזרקים לעולם, נבדק לפני כל כלל אחר
-AFEKA_URGENT = r"ציון|ציונים|מלגה|הצטיינות|בחינה|בחינות|מועד ב|ערעור"
+AFEKA_URGENT = r"ציון|ציונים|מלגה|הצטיינות|בחינה|בחינות|מועד ב|ערעור|דחיה|דחייה|החזר חד פעמי|שיעור השלמה|מבוטל|ביטול שיעור"
 SHIPPING = ["postil.co.il", "postil.com", "israelpost.co.il", "bar-ltd.co.il", "shipment-tracking@amazon.com",
             "transaction@notice.aliexpress.com", "cainiao.com"]
 # מספר מעקב: RS0018793613Q, GH001495107, PH8004499707, GWD005221746 (אותיות גדולות בלבד; מספר הזמנה של עלי הוא ספרות בלבד)
 TRACKING_NUMBER = r"(?<![A-Za-z0-9])[A-Z]{2,3}\d{8,14}[A-Z]{0,2}(?![A-Za-z0-9])"
 # משלוח שדורש פעולה (איסוף, תשלום, מכס, אישור) — נשאר בתיבה
 SHIP_ACTION = (r"איסוף|לאסוף|לתשלום|לשלם|תשלום|עלויות|מכס|נדרש|אישור|"
-               r"pickup|pick up|collect|customs|payment|action required")
+               r"pickup|pick up|collect|customs|payment|action required|"
+               r"בעיה|עיכוב|עוכב|הוחזר|החזרה לשולח|נכשל|failed|delay|exception|returned")  # 1.1.27: גם בעיה במשלוח
 SHIP_STATUS = (r"נאספ\w*|נשלח\w*|בדרך|הגיע\w*|במדינה|נמסר\w*|לאיסוף|ממתינ\w*|"
                r"shipped|in transit|arrived|out for delivery|delivered|ready for pickup")
 
@@ -129,3 +130,13 @@ SECURITY_ANOMALY = (r"suspicious|unusual|blocked|critical|someone (?:has|tried|m
                     r"ניסיון|חשוד|חשודה|חריג|חריגה|נחסם|נחסמה|לא שגרתי\w*|לא מוכר\w*|unrecognized")
 # 💻 Vercel → לפח, חוץ מפריסה שנכשלה או כניסה חדשה
 VERCEL_KEEP = r"fail|error|new login|sign.?in from|new sign.?in"
+
+# 💰 1.1.27: ערך כספי או דדליין (קרדיט, זיכוי, גיפט קארד) — לא נזרק לעולם; 🎟️ קופונים בארכיון. בלי "קופון":
+# כל פרסומת של AliExpress מציעה קופון
+MONEY_VALUE = r"\$\d+\S* (?:in )?(?:\w+ )?credit|credit expires|קרדיט|זיכוי|gift ?card|גיפט ?קארד|redeem"  # לא refund / credit card: קבלה נשארת 🧾
+# 📬 1.1.27: "ההזמנה תסומן כהושלמה" — החלון האחרון לפתוח מחלוקת; 📬 בארכיון (10 בבת אחת הציפו את התיבה)
+ORDER_CLOSING = r"בהמתנה לאישור|תסומן בקרוב כהזמנה שהושלמה|will be marked as completed|confirm (?:receipt|delivery)"
+# 🗑️ 1.1.27: בקשת ביקורת על הזמנה — לפח
+REVIEW_REQUEST = r"איך הלך|כתבו ביקורת|לכתוב ביקורת|write a review|leave a review|rate your"
+# 🔐 1.1.27: דיוור (List-Unsubscribe) מכתובת security@ בלי פנייה אישית הוא שיווק ("security checks to do")
+PERSONAL_SECURITY = r"\byou|\byour|שלך|קוד|code|\d{4,}"

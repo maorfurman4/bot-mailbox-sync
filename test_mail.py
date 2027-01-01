@@ -404,7 +404,7 @@ print("waiting item ok")
 assert m.guard("x@afeka.ac.il", "פורסם ציון בקורס") == ("studies", True)
 assert m.guard("x@afeka.ac.il", "מפגש בוגרים") is None
 assert m.guard("a@mod.gov.il", "עדכון") == ("important", True)
-assert m.guard("noReply@postil.co.il".lower(), "הודעה על משלוח שמספרו RS0018793613Q") == ("orders", False)
+assert m.guard("noReply@postil.co.il".lower(), "הודעה על משלוח שמספרו RS0000000000IL") == ("orders", False)
 assert m.guard("id_amilut@postil.com", "RN0048691326Y - מספר מעקב", "המשלוח נדרש לאישור ויתכנו עלויות שחרור") == ("orders", True)
 assert m.guard("transaction@notice.aliexpress.com", "חבילה מס' GH001495107: עם חברת המשלוחים המקומית") == ("orders", False)
 assert m.guard("transaction@notice.aliexpress.com", "הזמנה מס' 1124707346340240: אושרה") is None  # הזמנה, לא משלוח
@@ -490,3 +490,59 @@ assert not m.awaiting_reply([sent("noreply@shop.com", 4)], "me@x.com", now)     
 assert not m.awaiting_reply([sent("dana@example.com", 5), {"labelIds": ["INBOX"], "internalDate": str(now)}], "me@x.com", now)  # ענו
 assert not m.awaiting_reply([sent("dana@example.com", 4, "Video File IMG_1.mov")], "me@x.com", now)  # קובץ, לא שאלה
 print("deadline + waiting ok")
+
+# 1.1.27 — ביקורת התיבה: קרדיט לא לפח, שינוי מערכת באפקה ל-🎓, חלון מחלוקת ב-AliExpress, ניוזלטר "אבטחה"
+assert m.decide("noreply@shop.com", "Your $10 credit expires Dec 31", "ad", "") == "coupon"
+assert m.decide("info@shop.com", "הגיפט קארד הגיע", "bill", "") == "coupon"
+assert m.decide("service@paypal.co.il", "קבלה על החזר כספי", "bill", "") == "bill"       # refund נשאר קבלה
+assert m.decide("promotion@aliexpress.com", "gift card deals", "ad", "") == "block"     # חסום גובר
+assert m.placement("coupon") == ("🎟️ קופונים", False)
+assert m.decide("teachingbox@afeka.ac.il", 'ד"ר כהן - דחיה חד פעמית', "studies", "") == "studies"
+assert m.placement("studies", address="teachingbox@afeka.ac.il", subject='ד"ר כהן - החזר חד פעמי')[1]
+assert m.decide("teachingbox@afeka.ac.il", "הודעה כללית", "studies", "") == "junk"
+assert m.decide("transaction@notice.aliexpress.com", "הזמנה 123: בהמתנה לאישור", "notice", "") == "important"
+assert m.placement("important", address="transaction@notice.aliexpress.com", subject="הזמנה 123: בהמתנה לאישור") == ("📬 חשוב", False)
+assert m.placement("important", address="x@taxes.gov.il", subject="מכתב")[1]  # gov.il עדיין בתיבה
+assert m.decide("transaction@notice.aliexpress.com", "הזמנה 123: איך הלך?", "notice", "") == "junk"
+assert m.decide("parcel@il-service.cainiao.com", "Parcel waiting", "important", "נא לאסוף את החבילה") == "orders"
+assert m.decide("security@saas.com", "Five-minute security checks to do today", "security", "", bulk=True) == "junk"
+assert m.decide("security@saas.com", "Your password was reset", "security", "", bulk=True) == "security"
+assert m.decide("security@saas.com", "Five-minute security checks to do today", "security", "") == "security"  # לא רשימת תפוצה
+assert m._matches("donotreply@moovit-pango.co.il", m.rules.AUTO_PAID)
+
+class _G:  # Gmail מזויף: fetch מחזיר תוצאה רק לשאילתה מהנמען אחרי ההודעה
+    def __init__(self, hit): self.hit = hit
+calls = []
+_fetch = m.fetch
+m.fetch = lambda g, q, n, labels=None: (calls.append(q) or ([{"id": "x"}] if g.hit else []))
+last = sent("dana@example.com", 4)
+assert m.answered_elsewhere(_G(True), last, "me@x.com") and "from:(dana@example.com)" in calls[-1]
+assert not m.answered_elsewhere(_G(False), last, "me@x.com")
+assert not m.answered_elsewhere(_G(True), sent("me@x.com", 4), "me@x.com")  # לעצמך — אין נמען
+m.fetch = _fetch
+print("audit 1.1 ok")
+
+# 1.1.27 — רשת ביטחון: משלוח עם מספר מעקב, או חברת משלוחים עם איסוף/מכס/בעיה — לא לפח, גם לא ככפילות
+nt = lambda a, sub, sn="": m.never_trash({"sender": a, "subject": sub, "snippet": sn})  # noqa: E731
+assert nt("noreply@postil.co.il", "הודעה על משלוח שמספרו RS0000000000IL", "פתיחת הדיוור בדפדפן") == "orders"
+assert nt("parcel@il-service.cainiao.com", "Parcel update", "המשלוח עוכב") == "orders"
+assert nt("noreply@postil.co.il", "סקר שביעות רצון") is None
+assert nt("teachingbox@afeka.ac.il", 'ד"ר כהן - דחיה חד פעמית') == "studies"
+assert nt("news@shop.com", "Weekly update") is None
+log, st = [], {k: 0 for k in ("junk", "deduped", "archived", "unsubscribed")}
+_act, _lid, _hl = m.act, m.label_id, m.hidden_label
+m.act = lambda d, fn, *a, **k: log.append(d)
+m.label_id = m.hidden_label = lambda g, *a: "<dry>"
+class _Msgs:
+    def modify(self, **k): return self
+    def trash(self, **k): return self
+    def execute(self): return None
+class _GM:
+    def users(self): return self
+    def messages(self): return _Msgs()
+ship = {"id": "1", "sender": "noreply@postil.co.il", "subject": "משלוח RS0000000000IL", "snippet": "", "labels": [], "headers": {}}
+assert m.junk(_GM(), ship, set(), st, silent=True, reason="repeat") is False and st["archived"] == 1 and "kept, not trashed (repeat)" in log[-1]
+news = {"id": "2", "sender": "news@shop.com", "subject": "Weekly update", "snippet": "", "labels": [], "headers": {}}
+assert m.junk(_GM(), news, set(), st, reason="junk ← ad") is True and st["junk"] == 1 and log[-1].startswith("trash (junk ← ad)")
+m.act, m.label_id, m.hidden_label = _act, _lid, _hl
+print("never-trash ok")
