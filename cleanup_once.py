@@ -7,8 +7,18 @@ import sync_script as m
 
 DRY = m.DRY_RUN
 
+def restore(gmail):
+    """1.1.27: untrash threads (they keep their labels, stay out of the inbox)."""
+    ids = [t.strip() for t in os.environ.get("RESTORE_THREADS", "").split(",") if t.strip()]
+    for t in ids:
+        if not DRY:
+            gmail.users().threads().untrash(userId="me", id=t).execute()
+    print(f"restored {len(ids)} threads" + (" (dry)" if DRY else ""))
+
 def main():
     gmail, _ = m.get_google_services()
+    if os.environ.get("RESTORE_THREADS"):
+        return restore(gmail)
     read_id = m.hidden_label(gmail, m.READ_LABEL)
     threads = [t.strip() for t in os.environ.get("CLEANUP_THREADS", "").split(",") if t.strip()]
     for t in threads:  # 1) archive + read

@@ -23,6 +23,10 @@ on:
         description: "חד-פעמי (ענף בדיקה בלבד): מזהי שרשורים לארכיון, + נקרא לכל מה שמחוץ לתיבה, + מחיקת טיוטות ריקות"
         type: string
         default: ""
+      restore_threads:
+        description: "חד-פעמי (ענף בדיקה בלבד): מזהי שרשורים לשחזור מהפח"
+        type: string
+        default: ""
       merge_labels:
         description: "להעביר את התוויות הישנות לתוויות החדשות ולמחוק אותן (חד-פעמי)"
         type: boolean
@@ -65,4 +69,5 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
           CLEANUP_THREADS: ${{ inputs.cleanup_threads }}
-        run: if [ -n "$CLEANUP_THREADS" ]; then python cleanup_once.py; else python sync_script.py; fi
+          RESTORE_THREADS: ${{ inputs.restore_threads }}
+        run: if [ -n "$CLEANUP_THREADS$RESTORE_THREADS" ]; then python cleanup_once.py; else python sync_script.py; fi
