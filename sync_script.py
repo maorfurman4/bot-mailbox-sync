@@ -180,14 +180,22 @@ def guard(address: str, subject: str, snippet: str = ""):
         return "studies", True
     if _matches(address, ["gov.il"]):
         return "important", True
+    if re.search(rules.MONEY_VALUE, subject or "", re.I) and not is_blocked(address):
+        return "coupon", False  # 1.1.27: קרדיט / גיפט קארד — לא לפח
+    if _matches(address, ["aliexpress.com"]) and re.search(rules.ORDER_CLOSING, text, re.I):
+        return "important", True  # 1.1.27: חלון המחלוקת האחרון — עד שמאור מאשר שהכול הגיע
     if _matches(address, rules.SHIPPING) and re.search(rules.TRACKING_NUMBER, text) or (
             re.search(rules.TRACKING_NUMBER, subject or "") and re.search(rules.SHIP_STATUS + r"|משלוח|חבילה|shipment|package|tracking|מעקב", text, re.I)):
         return "orders", bool(re.search(rules.SHIP_ACTION, text, re.I))
+    if _matches(address, rules.SHIPPING) and re.search(rules.SHIP_ACTION, text, re.I):
+        return "orders", True  # 1.1.27: "חבילה מחכה לאיסוף" בלי מספר מעקב (Parcel Home) — ✈️, לא 📬
     return None
 
-def decide(address: str, subject: str, category: str, snippet: str = "") -> str:
+def decide(address: str, subject: str, category: str, snippet: str = "", bulk: bool = False) -> str:
     """אבטחה > שומר > חסימה > פרסומת > הגנה > קטגוריה; שולח ממשלתי/בריאות תמיד "חשוב"."""
     if re.search(rules.SECURITY_SUBJECT, subject or "", re.I) or address.split("@")[0] in ("security", "account", "accounts"):
+        if bulk and not re.search(rules.PERSONAL_SECURITY + "|" + rules.SECURITY_ANOMALY, subject or "", re.I):
+            return "junk"  # 1.1.27: ניוזלטר "אבטחה" (רשימת תפוצה, בלי פנייה אישית)
         if _matches(address, rules.SECURITY_SENDERS) and not re.search(rules.SECURITY_ANOMALY, f"{subject} {snippet}", re.I):
             return "junk"  # 27.12: התראה שגרתית של Google/Microsoft — לפח
         if _matches(address, ["vercel.com"]) and not re.search(rules.VERCEL_KEEP, subject or "", re.I):
@@ -197,6 +205,8 @@ def decide(address: str, subject: str, category: str, snippet: str = "") -> str:
         return g[0]
     if is_blocked(address):
         return "block"
+    if re.search(rules.REVIEW_REQUEST, subject or "", re.I):
+        return "junk"  # 1.1.27: "איך הלך? כתבו ביקורת"
     if _matches(address, ["vercel.com"]) and not re.search(rules.VERCEL_KEEP + "|" + rules.EXPENSE_SUBJECT, subject or "", re.I):
         return "junk"  # 27.12: Vercel רק פריסה שנכשלה, כניסה חדשה או חשבונית
     if is_afeka_system(address) and category != "bill" and not re.search(rules.AFEKA_KEEP_SUBJECT, subject or ""):
@@ -260,6 +270,12 @@ def awaiting_reply(msgs: list, me: str, now_ms: int) -> bool:
         return False
     to = [a.lower() for _, a in getaddresses([_headers(last).get("To", "")]) if a]
     return any(a != me and not re.search(rules.NOT_PERSON + "|no.?reply", a.split("@")[0], re.I) for a in to)
+
+def answered_elsewhere(gmail, last: dict, me: str) -> bool:
+    """1.1.27: הנמען ענה בשרשור אחר (Outlook פותח שרשור חדש) — גם זו תשובה."""
+    to = [a.lower() for _, a in getaddresses([_headers(last).get("To", "")]) if a and a.lower() != me]
+    after = int(last.get("internalDate") or 0) // 1000
+    return bool(to) and bool(fetch(gmail, f"from:({' OR '.join(to)}) after:{after}", 1))
 
 def waiting_item(mail: dict, now_ms: int) -> dict:
     """What Yahli's 07:00 list shows for a mail that waits for Maor's reply."""
@@ -622,7 +638,8 @@ def apply_labels(gmail, calendar, mails, stats, unsubscribed, *, move: bool, not
     before = labeled(stats)
     with stage(BOT, "filer", f"מתייק {len(mails)} מיילים") as w:
         for mail in mails:
-            action = decide(mail["sender"], mail["subject"], categories[mail["id"]], mail["snippet"])
+            action = decide(mail["sender"], mail["subject"], categories[mail["id"]], mail["snippet"],
+                            bulk="List-Unsubscribe" in mail["headers"] or "List-Id" in mail["headers"])
             if merging:
                 action = merge_action(action, mail["subject"])
             print(public(f"📨 {action:9} ← {categories[mail['id']]!s:9}: {mail['sender']} | {mail['subject'][:60]}"))
@@ -810,7 +827,7 @@ def organize(gmail, calendar):
                                                    metadataHeaders=["From", "To", "Subject"]).execute().get("messages", [])
                 if not msgs:
                     continue
-                waiting = awaiting_reply(msgs, me, now_ms)
+                waiting = awaiting_reply(msgs, me, now_ms) and not answered_elsewhere(gmail, msgs[-1], me)
                 last, labelled = msgs[-1], any(waiting_id in m.get("labelIds", []) for m in msgs)
                 if waiting and not labelled:
                     act("⏳ waiting for their reply", gmail.users().messages().modify(userId="me", id=last["id"], body={
@@ -972,7 +989,8 @@ def close_open_bills(gmail, mail: dict) -> None:
     bill_id = label_id(gmail, PLACES["bill"][0])
     if bill_id.startswith("<"):
         return
-    for msg in fetch(gmail, f"in:inbox from:{mail['sender']} newer_than:90d", 10, [bill_id]):
+    # 1.1.27: לפי דומיין — קבלה וחשבון של אותה חברה מגיעים מכתובות שונות
+    for msg in fetch(gmail, f"in:inbox from:{mail['sender'].partition('@')[2]} newer_than:90d", 10, [bill_id]):
         if msg["id"] != mail["id"]:
             old = metadata(gmail, msg["id"])
             act(f"paid → archive: {old['subject'][:50]}", gmail.users().messages().modify(
